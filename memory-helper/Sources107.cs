@@ -159,7 +159,7 @@ namespace Momodora.Memory
             new[] { 185 }, // 49
             new[] { 199 }, // 50
             new[] { 205 }, // 51
-            new[] { 209 }, // 52
+            new[] { 210 }, // 52: VitFrag13 in rmPaint12B
             new[] { 270 }, // 53
             new[] { 246 }, // 54
             new[] { 264 }, // 55

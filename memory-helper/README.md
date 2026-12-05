@@ -74,6 +74,7 @@ The gameplay snapshot ends with the player form read from the loaded 1.07 save s
 
 - A new client operation needs both a request producer in `python-client/game.py` or `python-client/gameplay.py` and a matching parser/dispatch branch in `MemoryHost.cs`.
 - A new item/location address belongs in `Sources107.cs`; inventory policy and safe mutation belong in `GameMemory.cs`.
+- The Steam 1.07 room data places Royal Pinacotheca's third Vitality Fragment (source 52, `VitFrag13`) in room 210 (`rmPaint12B`). Field checks use this room ID to attribute the pickup flag.
 - Never reuse a 1.07 offset for another executable build without validating its memory layout. `GameMemory.Attach` and the loader deliberately reject unknown image sizes.
 - Keep observations read-only. For mutations, prefer expected-value checks and the existing `MemoryChange` application/rollback path rather than direct writes.
 - The overlay accepts legacy `MOMO1` plain-text toasts and `MOMO2` toasts with inline RGB spans over loopback UDP. Colored spans share the same wrapping and fade as the rest of the toast.
