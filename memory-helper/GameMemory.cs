@@ -289,7 +289,7 @@ namespace Momodora.Memory
         }
 
         public bool SetShopStock(int source, double expected, double replacement,
-            byte[] description = null, bool soldOut = false)
+            byte[] description = null)
         {
             RequireWritableSave();
             if (source < 8 || source > 18)
@@ -297,7 +297,7 @@ namespace Momodora.Memory
             if (InventoryOpen)
                 return false;
             bool installing = ShopTokens.Contains((int)replacement);
-            if (!installing && (!ShopTokens.Contains((int)expected) || soldOut))
+            if (!installing && !ShopTokens.Contains((int)expected))
                 throw new ArgumentException("Expected a shop token when restoring stock.");
 
             var room = Room;
@@ -309,48 +309,66 @@ namespace Momodora.Memory
                 return !installing; // The old shop token has already been replaced.
 
             var changes = new List<MemoryChange>();
-            Func<bool> inventoryMatches = null;
             if (installing)
-            {
                 QueueShopLabels(changes, ShopItemInfo((int)replacement),
                     description ?? System.Text.Encoding.ASCII.GetBytes("Use /shop in Archipelago."));
-                if (soldOut && !QueueShopPlaceholder(changes, (int)replacement, out inventoryMatches))
-                    return false;
-            }
             changes.Add(new MemoryChange(address, BitConverter.GetBytes(expected), BitConverter.GetBytes(replacement)));
             RequireWritableSave();
             if (InventoryOpen || Room != room || SaveState() != state ||
-                Sources107.Address(this, source) != address ||
-                (inventoryMatches != null && !inventoryMatches()) || !MatchesMemory(changes))
+                Sources107.Address(this, source) != address || !MatchesMemory(changes))
                 return false;
             ApplyChanges(changes, (int)replacement, null);
             return true;
         }
 
-        private bool QueueShopPlaceholder(List<MemoryChange> changes, int token, out Func<bool> inventoryMatches)
+        public bool HoldSoldOutShopItems(Dictionary<int, int> stock)
         {
+            if (!writable)
+                throw new InvalidOperationException("Start the memory bridge with --write.");
+            RequireLoadedSave();
+            if (stock.Any(entry => entry.Key < 8 || entry.Key > 18 || !ShopTokens.Contains(entry.Value)))
+                throw new ArgumentException("Invalid sold-out shop stock.");
+
+            var room = Room;
+            if (!InConversation || InventoryOpen || !MatchesShopStock(stock, room))
+                return false;
+
+            var state = SaveState();
             var header = Follow(0x23782DC, 0x1ac);
-            var pointerAddress = header + 0xC;
-            var start = ReadPointer(pointerAddress);
+            var start = ReadPointer(header + 0xC);
             var countAddress = header + 4;
             var count = ReadInt32(countAddress);
             var capacity = InventoryCapacity(start);
             var inventory = ReadInventory(start, count, capacity);
-            inventoryMatches = () => Follow(0x23782DC, 0x1ac) == header &&
-                ReadPointer(pointerAddress) == start && ReadInt32(countAddress) == count &&
-                ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory);
-            if (inventory.Contains(token))
+            var missing = stock.Values.Distinct().Where(token => !inventory.Contains(token)).ToArray();
+            if (missing.Length == 0)
                 return true;
-            if (count == capacity)
+            if (missing.Length > capacity - count)
                 return false;
 
-            var slot = start + count * 16;
-            var entry = new byte[16];
-            Buffer.BlockCopy(BitConverter.GetBytes((double)token), 0, entry, 0, sizeof(double));
-            changes.Add(new MemoryChange(slot, Read(slot, 16), entry));
-            changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
+            var changes = new List<MemoryChange>();
+            for (var index = 0; index < missing.Length; index++)
+            {
+                var address = start + (count + index) * 16;
+                var entry = new byte[16];
+                Buffer.BlockCopy(BitConverter.GetBytes((double)missing[index]), 0, entry, 0, sizeof(double));
+                changes.Add(new MemoryChange(address, Read(address, 16), entry));
+            }
+            changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count),
+                BitConverter.GetBytes(count + missing.Length)));
+            if (!InGame || !InConversation || InventoryOpen || Room != room || SaveState() != state ||
+                !MatchesShopStock(stock, room) || Follow(0x23782DC, 0x1ac) != header ||
+                ReadPointer(header + 0xC) != start || ReadInt32(countAddress) != count ||
+                !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
+                !MatchesMemory(changes))
+                return false;
+
+            ApplyChanges(changes, 0, null);
             return true;
         }
+
+        private bool MatchesShopStock(Dictionary<int, int> stock, int room) =>
+            stock.All(entry => Sources107.IsInRoom(entry.Key, room) && ReadSource(entry.Key) == entry.Value);
 
         public int[] TakeShopReceipts(int[] tokens, bool requireClosedInventory = false)
         {

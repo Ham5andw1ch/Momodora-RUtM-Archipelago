@@ -34,9 +34,10 @@ plus the recipient for remote placements. The watcher
 refreshes labels after late scout data arrives
 with the dialogue closed. While the token is installed, the watcher also
 reapplies its label pointers if the game resets them, including during the
-shop dialogue. Checked and pending shop locations use the matching token as a temporary inventory placeholder. The watcher excludes sold-out
-tokens from receipt detection and releases stock and tokens on shop room exit
-or gameplay shutdown. Through a return to the title screen, the watcher
+shop dialogue. Checked and pending shop locations use the matching token
+as an inventory placeholder only during the conversation. When dialogue
+closes, the watcher clears those placeholders before reading purchase
+receipts. It releases stock when leaving the room or shutting down gameplay. Through a return to the title screen, the watcher
 retains the original stock values so it can clear old tokens and reinstall
 the shop from room state once the save loads.
 

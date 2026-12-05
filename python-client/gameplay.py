@@ -60,6 +60,7 @@ class Gameplay:
         self.shop_stock = {}
         self.shop_ready = False
         self.shop_needs_reset = False
+        self.shop_held = set()
 
     def reset_world(self, scope):
         self.scope = scope
@@ -85,7 +86,8 @@ class Gameplay:
                     self.report(f"Gameplay bridge waiting: {error or type(error).__name__}")
                     self.last_error = str(error)
                 self.previous = None
-            await asyncio.sleep(0.2 if self.ctx.gameplay_enabled else 1)
+            interval = 0.1 if self.shop_stock else 0.2
+            await asyncio.sleep(interval if self.ctx.gameplay_enabled else 1)
 
     async def poll(self):
         ctx = self.ctx
@@ -158,6 +160,7 @@ class Gameplay:
             tokens = ",".join(str(token) for _, token, _, _ in self.shop_stock.values())
             await game.request("shop-clear " + tokens)
         self.shop_stock.clear()
+        self.shop_held.clear()
         self.shop_room = None
         self.shop_ready = False
         self.shop_needs_reset = False
@@ -187,6 +190,18 @@ class Gameplay:
         return b64encode(first_page + b"\0" + second_page).decode("ascii")
 
     async def shop_checks(self, game, sample):
+        if sample.conversation and sample.room == self.shop_room and not self.shop_needs_reset:
+            sold = {source: token for source, (_, token, _, sold) in self.shop_stock.items() if sold}
+            if sold:
+                # Track before writing so a lost reply still gets cleaned up.
+                self.shop_held.update(sold.values())
+                entries = ",".join(f"{source}:{token}" for source, token in sold.items())
+                await game.request("shop-hold " + entries)
+        elif not sample.conversation and self.shop_held:
+            tokens = ",".join(map(str, sorted(self.shop_held)))
+            await game.request("shop-clear " + tokens)
+            self.shop_held.clear()
+
         if sample.room == self.shop_room:
             for source, (_, token, description, _) in self.shop_stock.items():
                 if await game.request(f"shop-label {source} {token} {description}") != "True":
@@ -209,10 +224,10 @@ class Gameplay:
         for source, (original, token, description, sold) in list(self.shop_stock.items()):
             updated = self.shop_label(source)
             sold_out = sold or self.shop_sold_out(self.ctx.base_offset + source)
-            if updated != description or sold_out != sold:
-                status = " sold" if sold_out else ""
-                if await game.request(f"shop-set {source} {token} {token} {updated}{status}") == "True":
-                    self.shop_stock[source] = (original, token, updated, sold_out)
+            if updated != description:
+                if await game.request(f"shop-set {source} {token} {token} {updated}") != "True":
+                    updated = description
+            self.shop_stock[source] = (original, token, updated, sold_out)
 
         if self.shop_ready:
             return
@@ -229,8 +244,7 @@ class Gameplay:
             if float(original) in SHOP_TOKENS:
                 continue
             description = self.shop_label(source)
-            status = " sold" if sold_out else ""
-            if await game.request(f"shop-set {source} {original} {token} {description}{status}") == "True":
+            if await game.request(f"shop-set {source} {original} {token} {description}") == "True":
                 self.shop_stock[source] = (original, token, description, sold_out)
             else:
                 ready = False

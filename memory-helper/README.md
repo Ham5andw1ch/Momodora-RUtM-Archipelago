@@ -29,7 +29,7 @@ flowchart TD
 
 The bridge accepts one client at a time on `127.0.0.1:43807`. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
 
-The `shop-set SOURCE EXPECTED REPLACEMENT [LABEL [sold]]` request accepts a
+The `shop-set SOURCE EXPECTED REPLACEMENT [LABEL]` request accepts a
 Base64-encoded label containing a UTF-8 title (up to 47 bytes), a NUL
 separator, and a UTF-8 second-page description (up to 239 bytes). A payload
 without a separator uses the default title.
@@ -37,10 +37,11 @@ The bridge caches immutable GameMaker label buffers for the game process
 lifetime. Stock changes update the label pointers in the same guarded write.
 `shop-label SOURCE TOKEN LABEL` repairs only the label pointers when
 the source still contains that token in its shop room. The command can run
-during dialogue to recover text the game has reset. The `sold` flag appends the existing shop token
-to the live inventory if there is capacity. The bridge checks the inventory
-allocation and adds the token in the same guarded write as the stock update.
-`shop-clear TOKEN[,TOKEN...]` removes tracked shop tokens after stock release.
+during dialogue to recover text the game has reset. `shop-hold SOURCE:TOKEN[,SOURCE:TOKEN...]`
+appends the matching sold-out tokens to the live inventory only during a shop
+conversation. The bridge checks the stock, room, and inventory capacity before
+appending the tokens together. `shop-clear TOKEN[,TOKEN...]` removes these
+tokens when the dialogue closes or stock is released.
 
 ## Source map
 

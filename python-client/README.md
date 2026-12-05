@@ -48,8 +48,9 @@ excess vanilla rewards.
 
 Shops temporarily use purchase tokens to distinguish the stock slots. Checked
 locations appear sold out, including when the same location is stocked by
-more than one merchant.
-Close the shop dialogue after buying so the client can report the purchase.
+more than one merchant. Sold-out placeholders are inserted during shop
+dialogue and cleared when it closes. Close the shop dialogue after buying
+so the client can report the purchase.
 Randomized stock shows **Archipelago Item** in the shop list. The second
 page shows the scouted item name and includes the recipient for items
 sent to another slot. If scouting finishes while the dialogue

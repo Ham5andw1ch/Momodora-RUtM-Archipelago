@@ -6,7 +6,7 @@
 
 - **Complete room-specific gameplay safeguards.** The upstream mod has special logic for locked-door states, the green-leaf room, Lubella's cat-form escape, and the transformation message. The Python implementation currently covers generic source checks, Bellflower, shops, DeathLink, fast-kill, and victory handling, but not all of those specialized behaviors. [`gameplay.py:130-136`](python-client/gameplay.py#L130) [`Randomizer.cs:596-688`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L596) [`Randomizer.cs:1141-1152`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L1141)
 
-- **Finish shop parity.** Verify a sold-out entry at a second merchant that shares the same location, and placeholder cleanup after leaving the room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
+- **Finish shop parity.** Verify a sold-out entry at a second merchant that shares the same location. Retest that sold-out tokens are absent from the equipment menu before and after the shop dialogue while staying in the merchant's room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
 
 - **Verify every location type in a live game.** Generic source-delta detection is implemented, but full parity still needs live testing for all 83 mapped sources, especially transient, positional, no-hit, leaf, vitality, bug, and boss-related checks. [`gameplay.py:121-136`](python-client/gameplay.py#L121) [`Sources107.cs:19-108`](memory-helper/Sources107.cs#L19)
 
@@ -22,7 +22,13 @@
 
 ## Priority
 
-Verify sold-out stock across two merchants that share a location during the next full solo randomizer run. Placeholder cleanup still needs live verification. Older-version support and specialized room safeguards remain separate implementation goals. The location and inventory items primarily need live validation.
+Verify sold-out stock across two merchants that share a location during the next full solo randomizer run. Karst City's shop shares stock with Forlorn Monastery (source 9) and Cinder Chambers (source 10). Test the final boss goal during that run as well.
+
+## Live gameplay findings
+
+- The Karst Crest gate opened after all four Archipelago crest fragments arrived.
+- A delivered Cat Sphere could be equipped, but displayed undefined uses and could not transform the player. The bridge adds the entry without initializing its charges, and the upstream mod does not document a charge address. Compare against a native Cat Sphere acquisition in 1.07 before adding charge writes.
+- The Karst City shop's sold-out placeholders appeared as Archipelago Items in the equipment menu. Live inventory logs confirmed that all three disappeared in the adjacent room and were recreated on re-entry. Cleanup passed for that transition. The client now inserts sold-out placeholders only during shop dialogue and clears them once it closes. The equipment-menu retest is pending.
 
 ## Disposable AP test server
 
