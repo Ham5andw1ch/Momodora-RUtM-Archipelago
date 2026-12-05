@@ -81,7 +81,6 @@ class Gameplay:
         self.pending_checks.clear()
         self.next_send = 0
         self.death_tally = 0
-        self.linked_death = None
         self.suppress_death = False
         self.final_boss_seen = False
         self.goal_sent = False
@@ -98,11 +97,11 @@ class Gameplay:
                     self.last_error = str(error)
                 self.previous = None
             interval = 0.1 if self.shop_stock else 0.2
-            await asyncio.sleep(interval if self.ctx.gameplay_enabled else 1)
+            await asyncio.sleep(interval if self.ctx.slot is not None and self.ctx.base_offset is not None else 1)
 
     async def poll(self):
         ctx = self.ctx
-        if not ctx.gameplay_enabled or ctx.slot is None or not ctx.server or ctx.base_offset is None:
+        if ctx.slot is None or not ctx.server or ctx.base_offset is None:
             self.previous = None
             self.pickup = None
             if self.shop_stock:

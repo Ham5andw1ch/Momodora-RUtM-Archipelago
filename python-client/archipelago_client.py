@@ -33,16 +33,6 @@ class MomodoraCommands(ClientCommandProcessor):
 
         asyncio.create_task(display())
 
-    def _cmd_gameplay(self, mode=""):
-        """Use /gameplay on to enable experimental pickup, goal, and death handling."""
-        if mode in ("on", "off"):
-            self.ctx.gameplay_enabled = mode == "on"
-            if mode == "on":
-                self.ctx.sync_inventory = True
-                self.output("Inventory synchronization is on.")
-            asyncio.create_task(self.ctx.configure_gameplay())
-        self.output(f"Gameplay synchronization is {'on' if self.ctx.gameplay_enabled else 'off'}.")
-
     def _cmd_toast(self, mode="test"):
         """Show a test toast, or use /toast on or /toast off."""
         if mode in ("on", "off"):
@@ -89,11 +79,10 @@ class MomodoraContext(CommonContext):
         super().__init__(address, password)
         self.base_offset = None
         self.history_ready = False
-        self.sync_inventory = False
+        self.sync_inventory = True
         self.history_length = 0
         self.history_probe = None
         self.world_settings = {}
-        self.gameplay_enabled = False
         self.toasts_enabled = True
         self.toast_parser = RawJSONtoTextParser(self)
         self.inventory_watcher = None
@@ -158,7 +147,7 @@ class MomodoraContext(CommonContext):
             self.show_toast("Received ", item, (" from ", None), self.toast_player(entry.player))
 
     async def configure_gameplay(self):
-        await self.update_death_link(self.gameplay_enabled and bool(self.world_settings.get("deathlink")))
+        await self.update_death_link(bool(self.world_settings.get("deathlink")))
         if self.slot is not None and self.base_offset is not None:
             wanted = {self.base_offset + index for index in range(84)}
             locations = sorted(wanted & (self.checked_locations | self.missing_locations))
@@ -183,7 +172,7 @@ class MomodoraContext(CommonContext):
 
     def on_deathlink(self, data):
         super().on_deathlink(data)
-        if self.gameplay_enabled:
+        if self.slot is not None and self.world_settings.get("deathlink"):
             self.gameplay.linked_death = data.get("source", "another player")
 
     async def server_auth(self, password_requested=False):
@@ -194,6 +183,7 @@ class MomodoraContext(CommonContext):
 
     def on_package(self, cmd, args):
         if cmd == "Connected":
+            self.gameplay.linked_death = None
             self.world_settings = args.get("slot_data", {})
             self.base_offset = self.world_settings.get("base_offset")
             asyncio.create_task(self.configure_gameplay())
@@ -223,6 +213,7 @@ class MomodoraContext(CommonContext):
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
+        self.gameplay.linked_death = None
         self.history_ready = False
         self.base_offset = None
         self.history_length = 0

@@ -9,7 +9,7 @@ For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITE
 1. On Linux with Mono development tools installed, run `python3 python-client/build_apworld.py` from the project root. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to point to another checkout. The build produces `python-client/momo4.apworld`, `memory-helper/Momodora.MemoryHost.exe`, and `memory-helper/Momodora.Memory.dll`.
 2. Install the generated APWorld in Archipelago in place of any older `momo4.apworld`. It preserves the source world’s rules and IDs. Restart the Launcher and open **Momodora Client**.
 3. Keep the DLL next to the EXE. Run `Momodora.MemoryHost.exe --write` on Windows. For a Linux game running under Wine, run `wine /path/to/Momodora.MemoryHost.exe --write` with the same Wine prefix as Momodora. The bridge listens on `127.0.0.1:43807`. Keep it open. Omit `--write` for read-only inspection.
-4. Load the intended save in Momodora and use **Momodora Client** to connect to your Archipelago room. `/game` shows live inventory and `/received` shows the room’s item history. To enable writes from the client, use `/inventory_sync on`. Use `/inventory_sync off` before switching to an unrelated save.
+4. Load a save in Momodora and use **Momodora Client** to connect to your Archipelago room. Gameplay checks and inventory sync start automatically. `/game` shows live inventory and `/received` shows the room’s item history. Disconnect from the room before playing a save you want to keep separate from the multiworld.
 
 For the optional standalone terminal client, install `python-client/requirements.txt` and run `python3 python-client/client.py wss://archipelago.gg:PORT SLOT --sync-inventory`. For a room without TLS, specify `ws://HOST:PORT` explicitly. Neither Python client needs Wine or a Python process-memory package.
 
@@ -20,7 +20,7 @@ For the Steam 1.07 build, `./memory-helper/build-loader.sh` builds a 32-bit `d3d
 1. Close Momodora and any running bridge. In the game directory, rename the existing `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll`. Keep that original file there so the proxy can forward calls to it.
 2. Copy the built `memory-helper/d3dx9_43.dll` into the game directory. Create a `MomodoraBridge` subfolder and put `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` in it.
 3. On Steam with Proton, set the game’s launch options to `WINEDLLOVERRIDES="d3dx9_43=n,b" %command%`. If you already set DLL overrides for the game, add `d3dx9_43=n,b` to that list.
-4. Launch Momodora normally, load a save, and enter `/game` in the native Archipelago client before enabling `/inventory_sync on`.
+4. Launch Momodora normally, load a save, and connect the native Archipelago client to your room.
 
 To uninstall, remove the proxy and the `MomodoraBridge` subfolder, restore the original DLL's name, and remove the Proton DLL override. Steam file verification or updates may replace the proxy.
 
@@ -33,14 +33,14 @@ items. Items outside the room's randomized pool are preserved, including vanilla
 no-hit rewards when Hard Mode is off. Equipment slots are read separately. Sync clears
 unearned equipped items and counts earned equipped items as present. Past
 world progress is not reset. Save at a bell to keep the
-changes. Keep sync off when opening a save you do not want to reconcile.
+changes. You can load a different save or start fresh while connected. The client reconciles the loaded inventory against the same room’s history. Use `/inventory_sync off` to pause inventory reconciliation, field checks, and shop tracking, and `/inventory_sync on` to resume them.
 
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
 ## Gameplay checks
 
-Use `/gameplay on` before picking up an item. It also enables inventory
-synchronization. The client watches new pickup flags for all enabled field
+Once connected to a Momodora slot with a save loaded, the client watches
+new pickup flags for all enabled field
 locations, including bugs, vitality fragments, boss drops, and trade rewards.
 The final boss is handled through the room's goal setting. Checks already
 acknowledged by the server do not send twice, and the inventory diff removes
@@ -63,8 +63,11 @@ the full names and recipients. Rebuild and update both the APWorld and the
 memory bridge to use in-game shop names. Native pickup text can still differ
 from what Archipelago sends.
 
-Gameplay sync also enables DeathLink, Fast Kill, and the spider merchant
-safeguard when applicable. Use a throwaway save for live coverage of each
+DeathLink and Fast Kill follow the room’s settings automatically. Boss-only
+DeathLink applies in boss rooms. The configured death count controls how many
+eligible local deaths trigger an outgoing link. Incoming links can apply as
+soon as the player is alive and dialogue has closed. The spider merchant
+safeguard also runs automatically. Use a throwaway save for live coverage of each
 location type.
 
 ## Inventory diagnostics

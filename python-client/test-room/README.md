@@ -38,9 +38,9 @@ Each command prints JSON. For other rooms, pass `--address` and `--slot`
 before the subcommand and use location IDs or full names. Repeating a check
 returns its acknowledged state without sending it a second time.
 
-For a live delivery test, enable `/inventory_sync on` in Momodora Client
-before running the check commands. For catch-up, send the checks while that
-client is disconnected, then connect and enable sync. To test save persistence,
+For a live delivery test, connect Momodora Client before running the check
+commands. For catch-up, send the checks while that client is disconnected,
+then connect. Inventory sync starts automatically. To test save persistence,
 compare `/received` and `/game` before and after saving at a bell and reloading.
 For a fresh-save test, stay connected to the same room and load a blank slot.
 The inventory diagnostics record what the game exposes during each transition.
@@ -57,7 +57,7 @@ The operator runs these commands while the player stays in Momodora:
   delivery history through a read-only tracker connection.
 
 For the fresh-save persistence test, start the game at the title screen,
-connect as MomodoraTest, enable inventory sync, and create a new save. Check
+connect as MomodoraTest, and create a new save. Check
 for the equipment in the inventory, save at a bell, then turn sync off before
 reloading that same save. This makes any missing persisted items visible.
 For the existing-save test, keep the save from the first scenario as the
@@ -70,8 +70,7 @@ check test below.
 
 Use the fixture generated from both current YAML files. The first Bellflower
 picked up by **MomodoraTest** in room 25 is assigned to **TestHarness** as
-Astral Charm. Start a throwaway save before entering the pickup room. Enable
-`/gameplay on` before taking the pickup, and use `/inventory_sync on` for
-incoming items. Wait until the pickup dialogue closes. The client should
+Astral Charm. Connect as MomodoraTest and start a throwaway save before entering the
+pickup room. Gameplay checks and inventory sync start automatically. Wait until the pickup dialogue closes. The client should
 report one server acknowledgment, the harness should receive Astral Charm,
 and the received pickup should not leave native Bellflower charges behind.

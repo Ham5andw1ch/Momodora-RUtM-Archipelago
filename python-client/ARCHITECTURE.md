@@ -25,7 +25,7 @@ flowchart TD
     Context --> Toast
 ```
 
-Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling is enabled with `/gameplay on`; it uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
+Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
 Gameplay resolves each scouted shop item against the receiving slot's item
 catalog. It sends a bounded UTF-8 title and description in one Base64
@@ -43,6 +43,8 @@ closes, the watcher clears those placeholders before reading purchase
 receipts. It releases stock when leaving the room or shutting down gameplay. Through a return to the title screen, the watcher
 retains the original stock values so it can clear old tokens and reinstall
 the shop from room state once the save loads.
+
+Incoming DeathLink events are cleared when the room connection changes. An event received after the room connects stays queued through the gameplay watcher’s first poll. The watcher applies it once gameplay allows a health write and suppresses the outgoing echo when that death is observed.
 
 ## Build and package flow
 
