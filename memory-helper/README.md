@@ -27,7 +27,12 @@ flowchart TD
     Python -->|UDP 43808| Overlay -->|Direct3D 9| Game
 ```
 
-The bridge accepts one client at a time on `127.0.0.1:43807`. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
+The bridge accepts one TCP connection at a time on `127.0.0.1:43807`.
+Each connection starts with `ok<TAB>momodora-memory/2 VERSION`. The first
+client line must be `hello momodora-memory/2 VERSION` with the exact version
+embedded from [VERSION](../VERSION). The host echoes its greeting on success
+and closes the connection on mismatch, before attaching to the game or
+processing commands. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
 
 The `shop-set SOURCE EXPECTED REPLACEMENT [LABEL]` request accepts a
 Base64-encoded label containing a UTF-8 title (up to 47 bytes), a NUL
@@ -72,6 +77,7 @@ The gameplay snapshot ends with the player form read from the loaded 1.07 save s
 - Never reuse a 1.07 offset for another executable build without validating its memory layout. `GameMemory.Attach` and the loader deliberately reject unknown image sizes.
 - Keep observations read-only. For mutations, prefer expected-value checks and the existing `MemoryChange` application/rollback path rather than direct writes.
 - The overlay accepts legacy `MOMO1` plain-text toasts and `MOMO2` toasts with inline RGB spans over loopback UDP. Colored spans share the same wrapping and fade as the rest of the toast.
+- The loader opens the overlay's toast socket before starting the bridge so a client can send an attachment toast before the first rendered frame. The overlay queues its own versioned startup toast once, on the first frame it can draw. The build reads the version from [VERSION](../VERSION).
 - The loader and overlay are optional. `build.sh` is the minimum build for the Python Archipelago client and manual bridge workflow.
 
 ## Build
@@ -80,6 +86,6 @@ From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh`
 
 ## Launcher diagnostics
 
-The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` under protocol `momodora-memory/1`. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
+The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` after the version handshake. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
 
 The beta ZIP produced by `python-client/build_apworld.py` contains the same host and library embedded in the APWorld. Manual startup and the optional startup proxy use the same binaries. See [Beta setup](../python-client/BETA_SETUP.md).

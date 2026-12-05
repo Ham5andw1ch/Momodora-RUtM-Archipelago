@@ -12,6 +12,12 @@ Use these guides according to the area changed:
 
 For changes that cross areas, update every affected guide. Keep source maps, examples, protocol descriptions, and test commands accurate. Before finishing, compare the changed behavior and validation against the relevant documentation; if a change is intentionally internal, still update the closest architecture guide to record its responsibility or constraints.
 
+## Client and bridge releases
+
+Bump [VERSION](VERSION) whenever shipping changes to the client or bridge,
+especially changes to requests, responses, or their meaning. Rebuild and
+distribute both together. The connection handshake requires an exact match.
+
 ## Install after each build
 
 Read [AGENTS.local.md](AGENTS.local.md) when it exists and follow its

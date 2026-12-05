@@ -6,11 +6,16 @@ import logging
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
+from pkgutil import get_data
 import time
 from uuid import uuid4
 
 HOST = "127.0.0.1"
 PORT = 43807
+BRIDGE_PROTOCOL = "momodora-memory/2"
+MOD_VERSION = (get_data(__package__, "VERSION").decode("ascii") if __package__
+               else (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="ascii")).strip()
+BRIDGE_GREETING = f"{BRIDGE_PROTOCOL} {MOD_VERSION}"
 GAME = "Momodora 4 - Reverie Under the Moonlight"
 FINAL_BOSS_CLEAR = 55
 POOL_ITEMS = frozenset(range(1, FINAL_BOSS_CLEAR)) - {1, 3, 12, 16, 19, 20, 22, 28, 29, 30, 32, 33, 42, 45}
@@ -72,8 +77,15 @@ async def open_game():
     reader, writer = await asyncio.wait_for(asyncio.open_connection(HOST, PORT), timeout=2)
     try:
         game = MemoryHost(reader, writer)
-        if await game.read_reply() != "momodora-memory/1":
-            raise BridgeError("Unsupported Momodora memory bridge protocol.")
+        protocol, _, version = (await game.read_reply()).partition(" ")
+        if protocol != BRIDGE_PROTOCOL or version != MOD_VERSION:
+            bridge_version = version or ("legacy" if protocol == "momodora-memory/1" else "unknown")
+            raise BridgeError(
+                f"Momodora bridge version mismatch (client v{MOD_VERSION}, bridge {bridge_version}). "
+                "Install the client and bridge from the same release and restart both."
+            )
+        if await game.request(f"hello {BRIDGE_GREETING}") != BRIDGE_GREETING:
+            raise BridgeError("The Momodora memory bridge did not confirm the version handshake.")
         yield game
     finally:
         writer.close()
@@ -113,7 +125,7 @@ async def reconcile_inventory(game, counts):
 # Periodic inventory observation and history-gated reconciliation.
 class GameWatcher:
     def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None,
-                 on_restore=None):
+                 on_restore=None, on_attach=None):
         self.earned_items = earned_items
         self.managed_items = managed_items or (lambda: ())
         self.report = report
@@ -135,6 +147,7 @@ class GameWatcher:
         self.loaded_on_previous_poll = False
         self.last_trim_error = None
         self.on_restore = on_restore
+        self.on_attach = on_attach
         self.announced_deliveries = set()
 
     def note_deliveries(self, items):
@@ -173,21 +186,17 @@ class GameWatcher:
         try:
             async with open_game() as game:
                 connected = self.bridge_connected = True
-                try:
-                    info = await game.request("bridge-info")
-                except BridgeError:
-                    # Older hosts do not expose build metadata. The PID request below
-                    # still checks process attachment and reports its own errors.
-                    self.bridge_writable = self.bridge_build = None
-                else:
-                    writable, _, self.bridge_build = info.partition("|")
-                    self.bridge_writable = {"True": True, "False": False}.get(writable)
+                info = await game.request("bridge-info")
+                writable, _, self.bridge_build = info.partition("|")
+                self.bridge_writable = {"True": True, "False": False}.get(writable)
                 pid = await game.request("pid")
                 self.game_version = "1.07"
                 self.bridge_error = None
                 if pid != self.process:
                     self.report(f"Attached to Momodora 1.07 (PID {pid}).")
                     self.process = pid
+                    if self.on_attach:
+                        self.on_attach()
                     self.reset_inventory_tracking()
                     self.failures.clear()
                     if self.audit:

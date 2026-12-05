@@ -15,6 +15,8 @@
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
 
+extern "C" void StartOverlayListener();
+
 namespace {
 
 constexpr unsigned short ToastPort = 43808;
@@ -46,19 +48,16 @@ PresentFunction originalPresent = nullptr;
 ResetFunction originalReset = nullptr;
 ImGuiContext *imgui = nullptr;
 SOCKET toastSocket = INVALID_SOCKET;
-bool socketAttempted = false;
+bool startupToastPending = true;
+INIT_ONCE socketOnce = INIT_ONCE_STATIC_INIT;
 std::deque<Toast> toasts;
 INIT_ONCE hookOnce = INIT_ONCE_STATIC_INIT;
 
-void OpenToastSocket()
+BOOL CALLBACK BindToastSocket(PINIT_ONCE, PVOID, PVOID *)
 {
-    if (socketAttempted)
-        return;
-    socketAttempted = true;
-
     WSADATA data;
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
-        return;
+        return TRUE;
     auto sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock != INVALID_SOCKET)
     {
@@ -71,11 +70,12 @@ void OpenToastSocket()
             ioctlsocket(sock, FIONBIO, &nonblocking) == 0)
         {
             toastSocket = sock;
-            return;
+            return TRUE;
         }
         closesocket(sock);
     }
     WSACleanup();
+    return TRUE;
 }
 
 bool ParseToast(const char *packet, const char *end, Toast &toast)
@@ -113,7 +113,7 @@ bool ParseToast(const char *packet, const char *end, Toast &toast)
 
 void ReceiveToasts(ULONGLONG now)
 {
-    OpenToastSocket();
+    StartOverlayListener();
     if (toastSocket == INVALID_SOCKET)
         return;
 
@@ -166,7 +166,7 @@ void DrawToasts(IDirect3DDevice9 *device)
     ReceiveToasts(now);
     while (!toasts.empty() && now - toasts.front().started >= LifetimeMs)
         toasts.pop_front();
-    if (toasts.empty() || device->TestCooperativeLevel() != D3D_OK)
+    if ((!startupToastPending && toasts.empty()) || device->TestCooperativeLevel() != D3D_OK)
         return;
 
     IDirect3DSurface9 *backBuffer = nullptr;
@@ -190,6 +190,18 @@ void DrawToasts(IDirect3DDevice9 *device)
             return;
         }
     }
+    if (FAILED(device->BeginScene()))
+        return;
+
+    if (startupToastPending)
+    {
+        if (toasts.size() == MaxToasts)
+            toasts.pop_front();
+        toasts.push_back({"Momodora Archipelago v" MOMODORA_MOD_VERSION " is running",
+            {{0, DefaultTextColor}}, now});
+        startupToastPending = false;
+    }
+
     ImGui::SetCurrentContext(imgui);
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2(static_cast<float>(desc.Width), static_cast<float>(desc.Height));
@@ -217,11 +229,8 @@ void DrawToasts(IDirect3DDevice9 *device)
     }
 
     ImGui::Render();
-    if (SUCCEEDED(device->BeginScene()))
-    {
-        ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
-        device->EndScene();
-    }
+    ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+    device->EndScene();
 }
 
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9 *device, const RECT *source,
@@ -275,6 +284,11 @@ FARPROC OriginalExport(const char *name)
 }
 
 } // namespace
+
+extern "C" void StartOverlayListener()
+{
+    InitOnceExecuteOnce(&socketOnce, BindToastSocket, nullptr, nullptr);
+}
 
 // The game passes its actual D3D9 device to these D3DX exports. Forward the
 // game call unchanged, then register the renderer once we have the device.

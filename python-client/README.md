@@ -82,13 +82,22 @@ and save state address, plus the sync state and earned item totals. The bridge
 records planned memory changes, completed writes, and rollbacks. Match the
 `trace=` value across both files. Observations are sampled about once a second.
 
-## In-game item toasts
+The client and memory bridge must come from the same release. If **Details**
+reports a bridge version mismatch, install the matching APWorld and bridge
+binaries, then restart the Archipelago Launcher and bridge. If you use the
+startup proxy, restart Momodora to reload the bridge.
+
+## In-game notifications
 
 The startup DLL builds Dear ImGui's Direct3D 9 backend using a pinned source
 archive and renders notifications at the top of the game window. When upgrading,
 copy the rebuilt `d3dx9_43.dll` to the game directory and restart the game and
 Archipelago Launcher. Keep the original graphics DLL under its existing backup
 name.
+
+At startup, the overlay displays the mod name and version. A second toast
+appears when Momodora Client attaches to the game through the local bridge.
+Both status messages stay enabled when item toasts are turned off.
 
 Momodora Client shows newly received items and server-acknowledged checks.
 Item names follow the Archipelago client palette for progression, useful, trap,

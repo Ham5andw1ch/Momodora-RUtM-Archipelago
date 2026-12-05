@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 ./build.sh
 
+mod_version=$(cat ../VERSION)
 version=1.91.9b
 checksum=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb
 mkdir -p .build
@@ -16,7 +17,7 @@ fi
 
 i686-w64-mingw32-gcc -Os -Wall -Wextra -Werror -c MomodoraLoader.c -o .build/MomodoraLoader.o
 i686-w64-mingw32-g++ -std=c++17 -D_WIN32_WINNT=0x0600 -Os -Wall -Wextra -Werror -Wno-cast-function-type \
-    -I"$imgui" -I"$imgui/backends" -c MomodoraOverlay.cpp -o .build/MomodoraOverlay.o
+    "-DMOMODORA_MOD_VERSION=\"$mod_version\"" -I"$imgui" -I"$imgui/backends" -c MomodoraOverlay.cpp -o .build/MomodoraOverlay.o
 i686-w64-mingw32-g++ -std=c++17 -Os -shared -static -static-libgcc -static-libstdc++ \
     -I"$imgui" -I"$imgui/backends" -o d3dx9_43.dll \
     .build/MomodoraLoader.o .build/MomodoraOverlay.o MomodoraLoader.def \

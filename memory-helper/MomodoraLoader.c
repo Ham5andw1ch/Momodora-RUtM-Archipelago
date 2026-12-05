@@ -3,6 +3,8 @@
 #include <wchar.h>
 #include <stdio.h>
 
+void StartOverlayListener(void);
+
 static DWORD WINAPI start_bridge(LPVOID module)
 {
     wchar_t game[MAX_PATH];
@@ -46,6 +48,8 @@ static DWORD WINAPI start_bridge(LPVOID module)
         L"\"%ls\" --write --parent %lu", bridge, (unsigned long)GetCurrentProcessId());
     if (command_length < 0 || command_length >= (int)ARRAYSIZE(command))
         return 1;
+
+    StartOverlayListener();
 
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION process = {0};

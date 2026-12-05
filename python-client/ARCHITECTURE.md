@@ -81,6 +81,11 @@ flowchart LR
 
 ## Follow the data
 
+The inventory watcher invokes the Launcher's attachment toast when the bridge
+returns a game PID for a new attachment. Regular polling of the same attachment
+does not resend it. The toast uses the existing loopback sender and stays enabled
+when item toasts are turned off.
+
 - Room item history enters through `MomodoraContext.on_package`; `history_ready` prevents reconciliation against a partial history.
 - `MomodoraContext.earned_items` turns server item IDs into local IDs. `GameWatcher.poll` computes desired quantities, trims managed excess, and restores missing items through the bridge.
 - The first observed player-form change in a world scope emits an Archipelago `Say` packet and uses the standard in-game toast path. The bridge supplies the form in the gameplay snapshot.
@@ -95,6 +100,11 @@ Run the Python tests from the project root with `python3 -m unittest discover -s
 
 `MomodoraContext` presents room identity and the server's checked/missing location set. It records new confirmations on room updates and preserves that observation on same-room reconnects. Initial room history supplies the count. The gameplay watcher supplies pending checks, shop tokens observed during dialogue, DeathLink state, and the goal-report flag. The inventory watcher supplies bridge attachment and save state plus the outcome of reconciliation. Save changes leave room progress intact. The main panel displays connection, version, any action required, and room progress. A blocked inventory sync appears in Details. Details shows room identifiers, bridge diagnostics, and the inventory watcher's sync and save observations. The save state comes from the bridge's in-game signal.
 
-The optional `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
+Every TCP session validates the protocol and exact release version before
+sending a memory request. The APWorld packages [VERSION](../VERSION) alongside
+the client. After checking the bridge's greeting, the client sends its own
+version and waits for confirmation.
+
+The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
 `build_apworld.py` builds the bridge once, packages the launcher APWorld, and produces `Momodora-Beta.zip` with that APWorld, the same bridge binaries, and `BETA_SETUP.md` as `README.md`. Use `--release-output PATH` to change the ZIP path.

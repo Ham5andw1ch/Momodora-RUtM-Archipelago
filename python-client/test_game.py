@@ -9,6 +9,26 @@ import game
 
 
 class LocalhostTests(unittest.IsolatedAsyncioTestCase):
+    async def test_incompatible_bridge_receives_no_commands(self):
+        for greeting in ("momodora-memory/1", f"{game.BRIDGE_PROTOCOL} 0.0.0"):
+            with self.subTest(greeting=greeting):
+                received = asyncio.get_running_loop().create_future()
+
+                async def serve(reader, writer):
+                    writer.write(f"ok\t{greeting}\n".encode("ascii"))
+                    await writer.drain()
+                    received.set_result(await reader.read())
+                    writer.close()
+                    await writer.wait_closed()
+
+                listener = await asyncio.start_server(serve, game.HOST, 0)
+                async with listener:
+                    with patch.object(game, "PORT", listener.sockets[0].getsockname()[1]):
+                        with self.assertRaisesRegex(game.BridgeError, "bridge version mismatch"):
+                            async with game.open_game():
+                                self.fail("An incompatible bridge opened a game session.")
+                        self.assertEqual(await asyncio.wait_for(received, timeout=2), b"")
+
     async def test_linux_client_reconciles_mixed_items_and_recovers_after_loading(self):
         received = [8, 4, 4, 27, 34, 34, 43, 54, 54, 55]
         expected = {8: 1, 4: 2, 27: 1, 34: 2, 43: 1, 54: 2}
@@ -18,15 +38,22 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         messages = []
         restored = []
         audits = []
+        attachments = []
         traces = []
         pid = 103
         writable = False
         loaded = True
 
         async def serve(reader, writer):
-            writer.write(b"ok\tmomodora-memory/1\n")
+            greeting = f"ok\t{game.BRIDGE_GREETING}\n".encode("ascii")
+            writer.write(greeting)
             await writer.drain()
             try:
+                hello = await reader.readline()
+                if hello != f"hello {game.BRIDGE_GREETING}\n".encode("ascii"):
+                    return
+                writer.write(greeting)
+                await writer.drain()
                 while raw := await reader.readline():
                     command = raw.decode().strip()
                     if command == "bridge-info":
@@ -73,9 +100,10 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(game, "PORT", listener.sockets[0].getsockname()[1]):
                 watcher = game.GameWatcher(lambda: received, messages.append, lambda: True, audit=audits.append,
                                            managed_items=lambda: game.managed_item_ids({}, {39, 56}),
-                                           on_restore=restored.append)
+                                           on_restore=restored.append, on_attach=lambda: attachments.append(pid))
                 await watcher.poll()
                 self.assertEqual(requests, [])
+                self.assertEqual(attachments, [103])
                 self.assertTrue(watcher.bridge_connected)
                 self.assertFalse(watcher.bridge_writable)
                 self.assertEqual(watcher.bridge_build, "test-build")
@@ -131,6 +159,7 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 await watcher.poll()
                 self.assertEqual(inventory, expected)
                 self.assertIn("Attached to Momodora 1.07 (PID 104).", messages)
+                self.assertEqual(attachments, [103, 104])
                 received.clear()
                 await watcher.poll()
                 self.assertEqual(inventory, {})

@@ -1,6 +1,6 @@
 # Momodora Archipelago beta setup
 
-Use Momodora: Reverie Under the Moonlight **1.07** and the files from the same ZIP. Extract the ZIP, use **Install APWorld** in the Archipelago Launcher to install or replace `momo4.apworld`, then restart the Launcher. Keep `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` together in the extracted folder.
+Use Momodora: Reverie Under the Moonlight **1.07** and the files from the same ZIP. Extract the ZIP, use **Install APWorld** in the Archipelago Launcher to install or replace `momo4.apworld`, then restart the Launcher. Keep `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` together in the extracted folder. The client verifies that it and the running bridge have the same release version before connecting.
 
 ## Windows
 

@@ -12,6 +12,15 @@ using Momodora.Memory;
 internal static class MemoryHost
 {
     private const int Port = 43807;
+    private static readonly string Version = ReadVersion();
+    private static readonly string Greeting = $"momodora-memory/2 {Version}";
+
+    private static string ReadVersion()
+    {
+        using (var reader = new StreamReader(typeof(MemoryHost).Assembly.GetManifestResourceStream("Momodora.Version")))
+            return reader.ReadToEnd().Trim();
+    }
+
     private static readonly string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "inventory-bridge.log");
 
     private static void Audit(string message)
@@ -108,7 +117,17 @@ internal static class MemoryHost
             string trace = "-";
             try
             {
-                writer.WriteLine("ok\tmomodora-memory/1");
+                writer.WriteLine("ok\t" + Greeting);
+                string hello = reader.ReadLine();
+                if (hello == null)
+                    return;
+                if (hello != "hello " + Greeting)
+                {
+                    writer.WriteLine($"error\tMomodora memory bridge requires client v{Version}. Update the client and bridge together.");
+                    return;
+                }
+                writer.WriteLine("ok\t" + Greeting);
+
                 string request;
                 while ((request = reader.ReadLine()) != null)
                 {

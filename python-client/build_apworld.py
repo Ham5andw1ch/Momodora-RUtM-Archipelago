@@ -44,9 +44,10 @@ def main():
         for name in bridge_files:
             archive.write(memory / name, "momo4/" + name)
         archive.write(license_file, "momo4/LICENSE")
+        archive.write(project / "VERSION", "momo4/VERSION")
         archive.writestr("momo4/archipelago.json", json.dumps({
             "game": "Momodora 4 - Reverie Under the Moonlight",
-            "world_version": "0.1.0",
+            "world_version": (project / "VERSION").read_text(encoding="utf-8").strip(),
             "compatible_version": 7,
         }))
 

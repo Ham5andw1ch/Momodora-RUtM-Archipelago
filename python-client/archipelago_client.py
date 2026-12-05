@@ -125,6 +125,9 @@ class MomodoraContext(CommonContext):
             name = self.location_names.lookup_in_slot(location, self.slot)
             self.show_toast(f"Checked {name}")
 
+    def toast_attached(self):
+        self.show_toast("Momodora Client connected to the game", force=True)
+
     def toast_restored(self, names):
         if len(names) > 3:
             self.show_toast(f"Restored {len(names)} Archipelago item types")
@@ -457,6 +460,7 @@ async def main(args):
     context.inventory_watcher = GameWatcher(
         context.earned_items, logger.info, lambda: context.sync_inventory, item_name,
         audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
+        on_attach=context.toast_attached,
     )
     watcher_task = asyncio.create_task(context.inventory_watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")
