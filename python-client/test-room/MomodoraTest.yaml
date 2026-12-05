@@ -1,0 +1,36 @@
+name: MomodoraTest
+game: Momodora 4 - Reverie Under the Moonlight
+requires:
+  plando: items
+Momodora 4 - Reverie Under the Moonlight:
+  bugs: true
+  vitality: true
+  plando_items:
+    - item: Crest Fragment - Dash
+      location: Bellflower - Sacred Ordalia Grove
+      world: TestHarness
+      force: true
+    - item: Red Ring
+      location: Astral Charm
+      world: TestHarness
+      force: true
+    - item: Monastery Key
+      location: Bellflower - Karst City
+      world: TestHarness
+      force: true
+    - item: Bellflower
+      location: Magnet Stone
+      world: TestHarness
+      force: true
+    - item: Bellflower
+      location: Shop - Crystal Seed
+      world: TestHarness
+      force: true
+    - item: Ivory Bug
+      location: Shop - Faerie Tear
+      world: TestHarness
+      force: true
+    - item: Vitality Fragment
+      location: Shop - Ring of Candor
+      world: TestHarness
+      force: true

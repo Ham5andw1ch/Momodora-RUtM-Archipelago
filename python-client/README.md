@@ -1,22 +1,42 @@
 # Momodora standalone client
 
-First pass for Momodora: Reverie Under the Moonlight **1.07**.
+The client runs natively on Linux. The C# memory bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
 
-- `memory-helper` builds the C# DLL. On Linux with Mono development tools installed, run `./memory-helper/build.sh`. It produces `memory-helper/Momodora.Memory.dll` and uses Windows process APIs at runtime. Keep the folder layout when copying to Windows.
-- `python-client` is a standalone terminal client. Install dependencies with `python -m pip install -r python-client/requirements.txt`. The room connection and chat also run on Linux. Run game commands with Windows Python and the .NET Framework runtime, in the same Windows environment as the game.
+## Build and run
 
-Start Momodora, load a save, and run `python python-client/client.py --game-status` to check the attachment and read inventory without joining a room.
+1. On Linux with Mono development tools installed, run `python3 python-client/build_apworld.py` from the project root. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to point to another checkout. The build produces `python-client/momo4.apworld`, `memory-helper/Momodora.MemoryHost.exe`, and `memory-helper/Momodora.Memory.dll`.
+2. Install the generated APWorld in Archipelago in place of any older `momo4.apworld`. It preserves the source world’s rules and IDs. Restart the Launcher and open **Momodora Client**.
+3. Keep the DLL next to the EXE. Run `Momodora.MemoryHost.exe --write` on Windows. For a Linux game running under Wine, run `wine /path/to/Momodora.MemoryHost.exe --write` with the same Wine prefix as Momodora. The bridge listens on `127.0.0.1:43807`. Keep it open. Omit `--write` for read-only inspection.
+4. Load the intended save in Momodora and use **Momodora Client** to connect to your Archipelago room. `/game` shows live inventory and `/received` shows the room’s item history. To enable writes from the client, use `/inventory_sync on`. Use `/inventory_sync off` before switching to an unrelated save.
 
-Run `python python-client/client.py wss://archipelago.gg:PORT SLOT` to connect to a room. For a room without TLS, specify `ws://HOST:PORT` explicitly. Add `--password` to be prompted privately. Use `/received` for the room's item history, `/game` for live inventory, and `/quit` to leave. Plain text sends chat.
+For the optional standalone terminal client, install `python-client/requirements.txt` and run `python3 python-client/client.py wss://archipelago.gg:PORT SLOT --sync-inventory`. For a room without TLS, specify `ws://HOST:PORT` explicitly. Neither Python client needs Wine or a Python process-memory package.
 
-## Recovering Dash
+## Start the bridge with the game
 
-Back up the save and exit LiveSplit before using this first-pass client. Load the intended save and leave the character idle. Launch the client with `--allow-restore`, wait for Dash to appear in `/received`, then enter `/restore-dash`. This command checks the room's history and the live inventory before adding Dash, so repeating it while Dash is present leaves inventory alone. Verify the ability in game and save at a bell.
+For the Steam 1.07 build, `./memory-helper/build-loader.sh` builds a 32-bit `d3dx9_43.dll` startup proxy using MinGW-w64 and builds the C# bridge. The native proxy loads with the game and starts the bridge without a console window. The bridge stays bound to that game process and stops when it exits. The native launcher runs in the game, and the C# memory manager stays in its own background process.
 
-The client currently supports inspection and manual Dash recovery. Automatic grants, location reporting, shop replacement, DeathLink, and launcher integration are pending. The 1.07 location table is available to callers through the DLL's `ReadSource` method. The memory layout and inventory behavior were ported from the MIT-licensed MomodoraArchipelagoRandomizer project.
+1. Close Momodora and any running bridge. In the game directory, rename the existing `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll`. Keep that original file there so the proxy can forward calls to it.
+2. Copy the built `memory-helper/d3dx9_43.dll` into the game directory. Create a `MomodoraBridge` subfolder and put `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` in it.
+3. On Steam with Proton, set the game’s launch options to `WINEDLLOVERRIDES="d3dx9_43=n,b" %command%`. If you already set DLL overrides for the game, add `d3dx9_43=n,b` to that list.
+4. Launch Momodora normally, load a save, and enter `/game` in the native Archipelago client before enabling `/inventory_sync on`.
 
-## Next milestones
+To uninstall, remove the proxy and the `MomodoraBridge` subfolder, restore the original DLL's name, and remove the Proton DLL override. Steam file verification or updates may replace the proxy.
 
-1. Reach LiveSplit feature parity for 1.07, including location checks, item grants, shops, goal reporting, DeathLink, and reconnects.
-2. Detect when Momodora starts, exits, or loads a save. Compare the active save against the room's received-item history and reconcile differences. Preserve unrelated game inventory and handle repeatable items and save rollback without duplicates.
-3. Package the client with the existing `momo4` APWorld from MomodoraArchipelagoRandomizer, retaining its game name and item and location IDs. Register the client with the Archipelago Launcher.
+## Inventory reconciliation
+
+The client waits for the server’s full item history, then checks the loaded game periodically. It restores missing inventory entries from that history, including passives, actives, keys, and crests. Charge upgrades, Ivory Bugs, and Vitality Fragments use server quantities. The bridge updates related game fields for crests, the Fresh Spring Leaf, and key doors. It leaves existing inventory and higher local counts in place. Save at a bell to keep the changes.
+
+Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
+
+The remaining 1.07 parity work includes location reporting and randomized pickup replacement, shops, goal reporting, DeathLink, and the associated game-state watchers.
+
+## Inventory diagnostics
+
+The launcher client prints its diagnostics path at startup. On Linux it is
+`~/.local/state/momodora/inventory-client.log` by default. The bridge writes
+`inventory-bridge.log` next to `Momodora.MemoryHost.exe`. Both logs rotate at 1 MiB.
+
+The client records changes it observes in the live inventory, room, save counter,
+and save state address, plus the sync state and earned item totals. The bridge
+records planned memory changes, completed writes, and rollbacks. Match the
+`trace=` value across both files. Observations are sampled about once a second.

@@ -1,0 +1,51 @@
+"""Build a launcher-enabled momo4.apworld using the upstream world rules."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+def main():
+    client = Path(__file__).resolve().parent
+    project = client.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", type=Path,
+                        default=project.parent / "MomodoraArchipelagoRandomizer")
+    parser.add_argument("--output", type=Path, default=client / "momo4.apworld")
+    args = parser.parse_args()
+
+    world = args.upstream / "Archipelago" / "momo4"
+    initializer = world / "__init__.py"
+    license_file = args.upstream / "LICENSE"
+    if not initializer.is_file() or not license_file.is_file():
+        parser.error("--upstream must point to the original MomodoraArchipelagoRandomizer checkout")
+
+    memory = project / "memory-helper"
+    subprocess.run([str(memory / "build.sh")], check=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
+        for source in sorted(world.rglob("*")):
+            if source.is_file() and "__pycache__" not in source.parts:
+                if source == initializer:
+                    registration = (client / "launcher_entry.py").read_text(encoding="utf-8")
+                    archive.writestr("momo4/__init__.py", initializer.read_text(encoding="utf-8") + "\n\n" + registration)
+                else:
+                    archive.write(source, "momo4/" + source.relative_to(world).as_posix())
+
+        for name in ("archipelago_client.py", "game.py"):
+            archive.write(client / name, "momo4/" + name)
+        for name in ("Momodora.Memory.dll", "Momodora.MemoryHost.exe"):
+            archive.write(memory / name, "momo4/" + name)
+        archive.write(license_file, "momo4/LICENSE")
+        archive.writestr("momo4/archipelago.json", json.dumps({
+            "game": "Momodora 4 - Reverie Under the Moonlight",
+            "world_version": "0.1.0",
+            "compatible_version": 7,
+        }))
+
+    print(args.output)
+
+
+if __name__ == "__main__":
+    main()

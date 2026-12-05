@@ -1,48 +1,14 @@
-"""Momodora Archipelago text client and manual crest recovery."""
+"""Momodora Archipelago text client and localhost inventory reconciliation."""
 import argparse
 import asyncio
 import getpass
 import json
-from pathlib import Path
 import sys
 import threading
 from urllib.parse import urlsplit
 import uuid
 
-GAME = "Momodora 4 - Reverie Under the Moonlight"
-CRESTS = {
-    50: "Crest Fragment - Bow Power",
-    51: "Crest Fragment - Bow Speed",
-    52: "Crest Fragment - Dash",
-    53: "Crest Fragment - Warp",
-}
-
-
-def open_game(writable=False):
-    if sys.platform != "win32":
-        raise RuntimeError("Run the game bridge from Windows Python in the same environment as Momodora.")
-    import clr
-
-    dll = Path(__file__).resolve().parent.parent / "memory-helper" / "Momodora.Memory.dll"
-    if not dll.is_file():
-        raise RuntimeError(f"Build the memory helper first. Expected {dll}.")
-    clr.AddReference(str(dll))
-    from Momodora.Memory import GameMemory
-
-    return GameMemory.Attach(writable)
-
-
-def game_status():
-    game = open_game()
-    try:
-        if not game.InGame:
-            return "Attached to 1.07. Load a save to inspect inventory."
-        items = ", ".join(CRESTS.get(i, str(i)) for i in game.ReadInventory())
-        return f"Room {game.Room} | saves {game.SaveCount} | deaths {game.DeathCount} | inventory {items or 'empty'}"
-    finally:
-        game.Dispose()
-
-
+from game import GAME, GameWatcher, game_status
 class Room:
     def __init__(self, args):
         self.args = args
@@ -51,6 +17,7 @@ class Room:
         self.players = {0: "Archipelago"}
         self.base_offset = None
         self.team = None
+        self.history_ready = False
 
     async def send(self, socket, command, **fields):
         await socket.send(json.dumps([{"cmd": command, **fields}]))
@@ -86,9 +53,11 @@ class Room:
                         for item in packet["items"]]
             if index == 0:
                 self.items = list(incoming)
-            elif index <= len(self.items):
+                self.history_ready = True
+            elif self.history_ready and index <= len(self.items):
                 self.items.extend(incoming[len(self.items) - index:])
             else:
+                self.history_ready = False
                 await self.send(socket, "Sync")
         elif kind == "PrintJSON":
             parts = []
@@ -112,18 +81,15 @@ class Room:
                 if command == "/quit":
                     return
                 if command == "/help":
-                    print("/received, /game, /restore-dash, /quit. Plain text sends chat.")
+                    print("/received, /game, /quit. Plain text sends chat.")
                 elif command == "/received":
                     if not self.items:
                         print("No items received yet.")
                     for index, (item, location, sender, _) in enumerate(self.items, 1):
-                        local_id = item - self.base_offset if self.base_offset is not None else None
-                        name = self.names.get(item, CRESTS.get(local_id, str(item)))
+                        name = self.names.get(item, str(item))
                         print(f"{index}. {name} from {self.players.get(sender, sender)} (location {location})")
                 elif command == "/game":
-                    print(game_status())
-                elif command == "/restore-dash":
-                    self.restore_dash()
+                    print(await game_status(self.item_name))
                 elif command.startswith("/"):
                     print("Unknown command. Try /help.")
                 elif line and self.base_offset is not None:
@@ -131,19 +97,15 @@ class Room:
             except Exception as error:
                 print(f"{command} failed: {error}", file=sys.stderr)
 
-    def restore_dash(self):
-        if not self.args.allow_restore:
-            raise RuntimeError("Start with --allow-restore to enable game writes.")
-        if self.base_offset is None or not any(item[0] == self.base_offset + 52 for item in self.items):
-            raise RuntimeError("The room hasn't confirmed Dash for this slot.")
-        game = open_game(writable=True)
-        try:
-            if game.RestoreCrestFragment(52):
-                print("Restored Dash in the active game. Verify it and save at a bell.")
-            else:
-                print("Dash is already present in the active inventory.")
-        finally:
-            game.Dispose()
+    def earned_items(self):
+        if self.base_offset is not None and self.history_ready:
+            return [item[0] - self.base_offset for item in self.items]
+        return None
+
+    def item_name(self, item):
+        if self.base_offset is not None:
+            return self.names.get(item + self.base_offset, f"item {item}")
+        return f"item {item}"
 
 
 async def play(args):
@@ -170,6 +132,8 @@ async def play(args):
         thread.start()
         room = Room(args)
         tasks = [asyncio.create_task(room.receive(socket)), asyncio.create_task(room.commands(socket, lines))]
+        watcher = GameWatcher(room.earned_items, print, lambda: args.sync_inventory, room.item_name)
+        tasks.append(asyncio.create_task(watcher.run()))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -187,14 +151,14 @@ def main():
     parser.add_argument("slot", nargs="?")
     parser.add_argument("--password", action="store_true", help="Prompt for the room password.")
     parser.add_argument("--game-status", action="store_true", help="Inspect 1.07 locally without a room.")
-    parser.add_argument("--allow-restore", action="store_true", help="Enable the manual /restore-dash command.")
+    parser.add_argument("--sync-inventory", action="store_true", help="Automatically restore missing earned items.")
     args = parser.parse_args()
 
     if not args.game_status and not (args.address and args.slot):
         parser.error("provide both a room address and slot, or use --game-status")
     try:
         if args.game_status:
-            print(game_status())
+            print(asyncio.run(game_status()))
         else:
             args.password = getpass.getpass("Room password: ") if args.password else None
             asyncio.run(play(args))

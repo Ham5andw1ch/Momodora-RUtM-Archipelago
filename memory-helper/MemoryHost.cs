@@ -1,0 +1,168 @@
+using System;
+using System.Globalization;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Momodora.Memory;
+
+internal static class MemoryHost
+{
+    private const int Port = 43807;
+    private static readonly string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "inventory-bridge.log");
+
+    private static void Audit(string message)
+    {
+        try
+        {
+            if (File.Exists(LogPath) && new FileInfo(LogPath).Length >= 1024 * 1024)
+            {
+                File.Delete(LogPath + ".1");
+                File.Move(LogPath, LogPath + ".1");
+            }
+            File.AppendAllText(LogPath, $"{DateTime.UtcNow:O} {message}{Environment.NewLine}");
+        }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+    }
+
+    private static int Main(string[] args)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        bool writable = false;
+        int? parentId = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--write")
+                writable = true;
+            else if (args[i] == "--parent" && i + 1 < args.Length &&
+                int.TryParse(args[++i], out var pid) && pid > 0)
+                parentId = pid;
+            else
+            {
+                Console.Error.WriteLine("Usage: Momodora.MemoryHost.exe [--write] [--parent PID]");
+                return 2;
+            }
+        }
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+        {
+            Console.Error.WriteLine("Run the bridge beside the 1.07 game, on Windows or under Wine.");
+            return 1;
+        }
+
+        var listener = new TcpListener(IPAddress.Loopback, Port);
+        Process parent = null;
+        try
+        {
+            if (parentId.HasValue)
+            {
+                parent = Process.GetProcessById(parentId.Value);
+                if (!string.Equals(parent.ProcessName, "MomodoraRUtM", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Parent PID is not Momodora.");
+            }
+
+            listener.Start();
+            if (parent != null)
+            {
+                parent.Exited += (_, __) => listener.Stop();
+                parent.EnableRaisingEvents = true;
+            }
+            Audit($"started parent={parentId} writable={writable}");
+            Console.WriteLine("Momodora bridge listening on 127.0.0.1:" + Port);
+            while (parent == null || !parent.HasExited)
+            {
+                using (var client = listener.AcceptTcpClient())
+                {
+                    client.NoDelay = true;
+                    client.ReceiveTimeout = 10000;
+                    client.SendTimeout = 5000;
+                    try { Serve(client.GetStream(), writable, parentId); }
+                    catch (IOException) { }
+                }
+            }
+            return 0;
+        }
+        catch (Exception error) when (error is SocketException || error is InvalidOperationException ||
+            error is ArgumentException)
+        {
+            if (parent != null && parent.HasExited)
+                return 0;
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+        finally
+        {
+            listener.Stop();
+            parent?.Dispose();
+        }
+    }
+
+    private static void Serve(Stream stream, bool writable, int? parentId)
+    {
+        using (var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true))
+        using (var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, true) { AutoFlush = true })
+        {
+            GameMemory game = null;
+            string trace = "-";
+            try
+            {
+                writer.WriteLine("ok\tmomodora-memory/1");
+                string request;
+                while ((request = reader.ReadLine()) != null)
+                {
+                    try
+                    {
+                        if (game == null || !game.IsRunning)
+                        {
+                            game?.Dispose();
+                            game = null;
+                            game = GameMemory.Attach(writable, parentId);
+                        }
+                        if (request.StartsWith("observe ", StringComparison.Ordinal))
+                        {
+                            trace = request.Substring("observe ".Length);
+                            if (trace.Length != 12 || !trace.All(Uri.IsHexDigit))
+                                throw new ArgumentException("Invalid inventory trace ID.");
+                            writer.WriteLine("ok\t" + game.ObserveInventory());
+                        }
+                        else
+                            writer.WriteLine("ok\t" + Execute(game, request, message => Audit($"trace={trace} {message}")));
+                    }
+                    catch (Exception error) when (!(error is IOException))
+                    {
+                        var message = error.Message.Replace('\r', ' ').Replace('\n', ' ');
+                        if (request.StartsWith("reconcile ", StringComparison.Ordinal))
+                            Audit($"trace={trace} request={request} error={message}");
+                        writer.WriteLine("error\t" + message);
+                    }
+                }
+            }
+            finally
+            {
+                game?.Dispose();
+            }
+        }
+    }
+
+    private static string Execute(GameMemory game, string request, Action<string> audit)
+    {
+        switch (request)
+        {
+            case "pid": return game.ProcessId.ToString();
+            case "in-game": return game.InGame.ToString();
+            case "conversation": return game.InConversation.ToString();
+            case "room": return game.Room.ToString();
+            case "saves": return game.SaveCount.ToString("R");
+            case "deaths": return game.DeathCount.ToString("R");
+            case "inventory": return string.Join(",", game.ReadInventory().Select(item => item.ToString("R")));
+        }
+
+        var fields = request.Split(' ');
+        if (fields.Length == 3 && fields[0] == "reconcile" &&
+            int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
+            return game.ReconcileItem(itemId, quantity, audit).ToString();
+
+        throw new ArgumentException("Unknown memory helper request.");
+    }
+}

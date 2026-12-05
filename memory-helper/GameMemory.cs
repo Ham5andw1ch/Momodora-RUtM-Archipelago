@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -13,14 +14,15 @@ namespace Momodora.Memory
         private readonly long moduleBase;
         private readonly bool writable;
 
-        private GameMemory(SafeProcessHandle handle, long moduleBase, bool writable)
+        private GameMemory(SafeProcessHandle handle, long moduleBase, bool writable, int processId)
         {
             this.handle = handle;
             this.moduleBase = moduleBase;
             this.writable = writable;
+            ProcessId = processId;
         }
 
-        public static GameMemory Attach(bool writable)
+        public static GameMemory Attach(bool writable, int? processId = null)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
                 throw new PlatformNotSupportedException("Attach from Windows or a Windows runtime under Wine.");
@@ -28,10 +30,11 @@ namespace Momodora.Memory
             var processes = Process.GetProcessesByName("MomodoraRUtM");
             try
             {
-                if (processes.Length != 1)
+                var matching = processes.Where(candidate => !processId.HasValue || candidate.Id == processId.Value).ToArray();
+                if (matching.Length != 1)
                     throw new InvalidOperationException("Start exactly one Momodora: Reverie Under the Moonlight process.");
 
-                var process = processes[0];
+                var process = matching[0];
                 var module = process.MainModule;
                 if (module.ModuleMemorySize != 40222720)
                     throw new InvalidOperationException("Unsupported game build. Expected Momodora 1.07.");
@@ -39,13 +42,14 @@ namespace Momodora.Memory
                 const uint processVmRead = 0x0010;
                 const uint processVmWrite = 0x0020;
                 const uint processVmOperation = 0x0008;
-                var access = processVmRead;
+                const uint synchronize = 0x00100000;
+                var access = processVmRead | synchronize;
                 if (writable)
                     access |= processVmWrite | processVmOperation;
 
                 var handle = OpenProcess(access, false, process.Id);
                 if (!handle.IsInvalid)
-                    return new GameMemory(handle, module.BaseAddress.ToInt64(), writable);
+                    return new GameMemory(handle, module.BaseAddress.ToInt64(), writable, process.Id);
 
                 var error = Marshal.GetLastWin32Error();
                 handle.Dispose();
@@ -58,6 +62,20 @@ namespace Momodora.Memory
             }
         }
 
+        public int ProcessId { get; }
+        public bool IsRunning
+        {
+            get
+            {
+                const uint waitTimeout = 258;
+                var result = WaitForSingleObject(handle, 0);
+                if (result == uint.MaxValue)
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not check the Momodora process.");
+                return result == waitTimeout;
+            }
+        }
+
+        public bool InConversation => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x670) != 0;
         public bool InGame => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x790) != 0;
         public int Room => ReadInt32(moduleBase + 0x237C360);
         public double SaveCount => ReadDouble(SaveState());
@@ -77,45 +95,207 @@ namespace Momodora.Memory
             return ReadInventory(start, ReadInt32(header + 4), InventoryCapacity(start));
         }
 
-        public bool RestoreCrestFragment(int id)
+        public string ObserveInventory()
+        {
+            RequireLoadedSave();
+            var state = SaveState();
+            var header = Follow(0x23782DC, 0x1ac);
+            var start = ReadPointer(header + 0xC);
+            var count = ReadInt32(header + 4);
+            var items = ReadInventory(start, count, InventoryCapacity(start));
+            return $"room={Room} saves={ReadDouble(state):R} deaths={DeathCount:R} " +
+                $"state=0x{state:X} inventory=0x{start:X} " +
+                $"items=[{string.Join(",", items)}] " +
+                $"kinds=[{string.Join(",", Enumerable.Range(0, count).Select(index => ReadInt32(start + index * 16 + 12)))}] " +
+                $"crests={ReadDouble(state + 0x5f0):R} bugs={ReadDouble(state + 0x3C0):R} " +
+                $"vitality={ReadDouble(state + 0xAE0):R} bellflower={ReadDouble(state + 0x3f0):R} " +
+                $"passiflora={ReadDouble(state + 0x9d0):R} missive={ReadDouble(state + 0x400):R}";
+        }
+
+        // All item IDs exposed by the APWorld except Final Boss Clear, which is an event.
+        private static readonly HashSet<int> ItemIds = new HashSet<int> {
+            1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24,
+            25, 26, 27, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+            47, 48, 49, 50, 51, 52, 53, 54
+        };
+
+        public bool ReconcileItem(int id, int quantity, Action<string> audit = null)
         {
             if (!writable)
-                throw new InvalidOperationException("Attach with write access to restore items.");
-            if (id < 50 || id > 53)
+                throw new InvalidOperationException("Start the memory bridge with --write to reconcile inventory.");
+            if (!ItemIds.Contains(id))
                 throw new ArgumentOutOfRangeException(nameof(id));
+            if (quantity < 1 || quantity > 10000)
+                throw new ArgumentOutOfRangeException(nameof(quantity));
 
             RequireLoadedSave();
+            if (InConversation)
+                throw new InvalidOperationException("Close the conversation or shop before reconciling inventory.");
+
             var header = Follow(0x23782DC, 0x1ac);
             var start = ReadPointer(header + 0xC);
             var countAddress = header + 4;
             var count = ReadInt32(countAddress);
             var capacity = InventoryCapacity(start);
-            var items = ReadInventory(start, count, capacity);
-            if (items.Contains((double)id))
+            var inventory = ReadInventory(start, count, capacity);
+            var state = SaveState();
+            var room = Room;
+            var changes = new List<MemoryChange>();
+            bool addEntry = id != 54 && !inventory.Contains(id);
+
+            if (id == 4 || id == 14 || id == 17)
+            {
+                int runtimeOffset = id == 4 ? 0x1c0 : id == 14 ? 0x580 : 0x6a0;
+                int saveOffset = id == 4 ? 0x3f0 : id == 14 ? 0x9d0 : 0x400;
+                var runtimeAddress = Follow(0x23782F4, 0x14, 0x0) + runtimeOffset;
+                var savedAddress = state + saveOffset;
+                var target = Math.Max(ChargeCapacity(id, quantity),
+                    Math.Max(ReadDouble(runtimeAddress), ReadDouble(savedAddress)));
+                QueueDouble(changes, runtimeAddress, target);
+                QueueDouble(changes, savedAddress, target);
+            }
+            else if (id == 34)
+            {
+                var address = state + 0x3C0;
+                QueueDouble(changes, address, Math.Max(quantity, ReadDouble(address)));
+            }
+            else if (id == 54)
+            {
+                var fragmentAddress = state + 0xAE0;
+                var current = ReadDouble(fragmentAddress);
+                if (quantity > current)
+                {
+                    var difficulty = (int)ReadDouble(state + 0x630);
+                    if (difficulty < 1 || difficulty > 4)
+                        throw new InvalidOperationException("Unexpected game difficulty.");
+                    var healthAddress = Follow(0x2371EA8, 0x4) + 0xa0;
+                    var increase = (quantity - current) * (difficulty <= 2 ? 2 : 1);
+                    QueueDouble(changes, healthAddress, ReadDouble(healthAddress) + increase);
+                    QueueDouble(changes, fragmentAddress, quantity);
+                }
+            }
+            else if (id == 43 && addEntry)
+            {
+                QueueDouble(changes, Sources107.Address(this, 28), 1);
+            }
+            else if (id == 37 && (room == 145 || room == 84))
+            {
+                QueueDouble(changes, Sources107.Address(this, 4), 1);
+            }
+            else if (id == 49 && room == 183)
+            {
+                QueueDouble(changes, Sources107.Address(this, 5), 1);
+            }
+            else if (id == 27 && room == 99)
+            {
+                QueueDouble(changes, Sources107.Address(this, 6), 1);
+            }
+            else if (id >= 50 && id <= 53)
+            {
+                var fragments = inventory.Count(item => item >= 50 && item <= 53);
+                QueueDouble(changes, state + 0x5f0, Math.Min(4, fragments + (addEntry ? 1 : 0)));
+            }
+
+            if (addEntry)
+            {
+                if (count == capacity)
+                    throw new InvalidOperationException("The game has no allocated inventory slot for this item.");
+                var slot = start + count * 16;
+                var prior = Read(slot, 16);
+                var entry = new byte[16];
+                // The game stores each ID as a GameMaker real value. Initialize the
+                // full entry so an unused slot's old flags and type cannot survive.
+                Buffer.BlockCopy(BitConverter.GetBytes((double)id), 0, entry, 0, sizeof(double));
+                changes.Add(new MemoryChange(slot, prior, entry));
+                changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
+            }
+            if (changes.Count == 0)
                 return false;
-            if (count == capacity)
-                throw new InvalidOperationException("The inventory has no allocated slot for a crest.");
 
-            var slot = start + count * 16;
-            var crestCountAddress = SaveState() + 0x5f0;
-            var priorSlot = Read(slot, 8);
-            var priorCrestCount = Read(crestCountAddress, 8);
-            var crestCount = Math.Min(4, items.Count(item => item >= 50 && item <= 53) + 1);
+            audit?.Invoke($"prepared item={id} quantity={quantity} room={room} " +
+                $"state=0x{state:X} inventory=0x{start:X} " +
+                string.Join(" ", changes.Select(change => change.Describe())));
 
-            // Publish the inventory count after the new entry and derived crest count are ready.
-            Write(slot, BitConverter.GetBytes((double)id));
+            if (InConversation || !InGame || SaveState() != state || Room != room ||
+                Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
+                ReadInt32(countAddress) != count ||
+                changes.Any(change => !Read(change.Address, change.Before.Length).SequenceEqual(change.Before)))
+                throw new InvalidOperationException("The game changed while preparing the inventory update. Try again.");
+
+            int attempted = 0;
             try
             {
-                Write(crestCountAddress, BitConverter.GetBytes((double)crestCount));
-                Write(countAddress, BitConverter.GetBytes(count + 1));
+                foreach (var change in changes)
+                {
+                    attempted++;
+                    Write(change.Address, change.After);
+                }
             }
-            catch (Win32Exception)
+            catch (Win32Exception error)
             {
-                Write(slot, priorSlot);
-                Write(crestCountAddress, priorCrestCount);
+                // Include a failed write because Windows may have transferred part of it.
+                var failures = new List<Exception> { error };
+                for (int i = attempted - 1; i >= 0; i--)
+                {
+                    var change = changes[i];
+                    try { Write(change.Address, change.Before); }
+                    catch (Win32Exception rollbackError) { failures.Add(rollbackError); }
+                }
+                audit?.Invoke($"rollback item={id} attempted={attempted} failures={failures.Count - 1}");
+                if (failures.Count > 1)
+                    throw new AggregateException("Inventory update and memory rollback failed.", failures);
                 throw;
             }
+            audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (addEntry ? 1 : 0)}");
             return true;
+        }
+
+        internal static int ChargeCapacity(int id, int quantity)
+        {
+            int charges = 0;
+            for (int i = 0; i < quantity; i++)
+            {
+                if (id == 4)
+                    charges += charges == 0 ? 3 : charges > 8 ? 1 : 2;
+                else if (id == 14)
+                    charges += charges == 0 ? 1 : 3;
+                else
+                    charges += 2;
+            }
+            return charges;
+        }
+
+        private void QueueDouble(List<MemoryChange> changes, long address, double target)
+        {
+            var before = Read(address, 8);
+            if (BitConverter.ToDouble(before, 0) != target)
+                changes.Add(new MemoryChange(address, before, BitConverter.GetBytes(target)));
+        }
+
+        private sealed class MemoryChange
+        {
+            public readonly long Address;
+            public readonly byte[] Before;
+            public readonly byte[] After;
+
+            public MemoryChange(long address, byte[] before, byte[] after)
+            {
+                Address = address;
+                Before = before;
+                After = after;
+            }
+
+            public string Describe() => $"0x{Address:X}:{Value(Before)}->{Value(After)}";
+
+            private static string Value(byte[] bytes)
+            {
+                if (bytes.Length == 4)
+                    return BitConverter.ToInt32(bytes, 0).ToString();
+                string number = BitConverter.ToDouble(bytes, 0).ToString("R");
+                return bytes.Length == 16
+                    ? $"{number}(flags={BitConverter.ToInt32(bytes, 8)},kind={BitConverter.ToInt32(bytes, 12)})"
+                    : number;
+            }
         }
 
         internal long Follow(int root, params int[] offsets)
@@ -185,6 +365,9 @@ namespace Momodora.Memory
         }
 
         public void Dispose() => handle.Dispose();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);

@@ -1,0 +1,68 @@
+# Disposable Momodora test room
+
+`MomodoraTest` is the slot to play in the real Momodora client. `TestHarness`
+is a second Momodora slot driven by `test_slot.py`. The fixture uses item
+plando to send fixed items from TestHarness to MomodoraTest.
+
+## Generate and host
+
+Use Archipelago with the launcher-enabled `momo4.apworld` installed. Generate
+with both YAML files with **items plando enabled** and seed **10407**. For a
+source install:
+
+```sh
+python -O Generate.py --seed 10407 --plando items --player_files_path /path/to/test-room --outputpath /path/to/output
+python MultiServer.py /path/to/output/AP_SEED.zip --host 127.0.0.1 --port 38281 --disable_save
+```
+
+The source generator's `-O` is needed with this upstream APWorld because it
+reuses item objects for repeatable items and trips a debug assertion.
+`--disable_save` makes a server restart reset all checks and deliveries.
+Close the server normally to end a test.
+
+## Run a recovery test
+
+Connect the real client to `ws://127.0.0.1:38281` as `MomodoraTest`.
+From the standalone project root, with the Python requirements installed:
+
+```sh
+python3 python-client/test_slot.py list --missing
+python3 python-client/test_slot.py scout @all
+python3 python-client/test_slot.py check @equipment
+python3 python-client/test_slot.py check @counters
+```
+
+The equipment batch contains Dash, Red Ring, and Monastery Key. The counters
+batch contains two Bellflowers, one Ivory Bug, and one Vitality Fragment.
+Each command prints JSON. For other rooms, pass `--address` and `--slot`
+before the subcommand and use location IDs or full names. Repeating a check
+returns its acknowledged state without sending it a second time.
+
+For a live delivery test, enable `/inventory_sync on` in Momodora Client
+before running the check commands. For catch-up, send the checks while that
+client is disconnected, then connect and enable sync. To test save persistence,
+compare `/received` and `/game` before and after saving at a bell and reloading.
+For a fresh-save test, stay connected to the same room and load a blank slot.
+The inventory diagnostics record what the game exposes during each transition.
+
+## Operator-driven scenarios
+
+The operator runs these commands while the player stays in Momodora:
+
+- `test_slot.py prepare fresh` verifies the equipment placements, then queues
+  them before the player loads a new save.
+- `test_slot.py prepare existing` verifies and queues the counter items before
+  the player loads an existing save.
+- `test_slot.py status` reads the play slot's server-confirmed checks and
+  delivery history through a read-only tracker connection.
+
+For the fresh-save persistence test, start the game at the title screen,
+connect as MomodoraTest, enable inventory sync, and create a new save. Check
+for the equipment in the inventory, save at a bell, then turn sync off before
+reloading that same save. This makes any missing persisted items visible.
+For the existing-save test, keep the save from the first scenario as the
+baseline before the operator queues the counter batch.
+
+The current game client can receive items. Reporting in-game checks to the
+room is still pending. The status command supplies the server-side observation
+for testing that feature once it is wired up.

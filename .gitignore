@@ -1,3 +1,9 @@
 memory-helper/Momodora.Memory.dll
 __pycache__/
 .venv/
+
+python-client/momo4.apworld
+memory-helper/Momodora.MemoryHost.exe
+memory-helper/d3dx9_43.dll
+
+python-client/test-room/AP_*.zip
