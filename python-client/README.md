@@ -74,7 +74,9 @@ Archipelago Launcher. Keep the original graphics DLL under its existing backup
 name.
 
 Momodora Client shows newly received items and server-acknowledged checks.
-Connecting to a room with existing history does not replay old toasts. Up to
+Connecting to a room with existing history does not replay old receipt toasts.
+When inventory sync restores missing items to a loaded save, it shows their
+names or one summary for a larger batch. Up to
 four messages stack and fade out after about three and a half seconds.
 
 Use `/toast test` to check the overlay without a room, or `/toast off` and

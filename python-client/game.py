@@ -108,7 +108,8 @@ async def reconcile_inventory(game, counts):
 
 
 class GameWatcher:
-    def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None):
+    def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None,
+                 on_restore=None):
         self.earned_items = earned_items
         self.managed_items = managed_items or (lambda: ())
         self.report = report
@@ -122,9 +123,16 @@ class GameWatcher:
         self.last_decision = None
         self.loaded_on_previous_poll = False
         self.last_trim_error = None
+        self.on_restore = on_restore
+        self.announced_deliveries = set()
+
+    def note_deliveries(self, items):
+        if self.loaded_on_previous_poll and self.can_restore():
+            self.announced_deliveries.update(items)
 
     def reset_inventory_tracking(self):
         self.loaded_on_previous_poll = False
+        self.announced_deliveries.clear()
 
     async def observe(self, game, trace, stage):
         if not self.audit:
@@ -193,10 +201,13 @@ class GameWatcher:
                         if self.audit:
                             self.audit(f"trace={trace} trim result={diff}")
                     changed = bool(diff)
+                    restored = []
                     async for item, error in reconcile_inventory(game, totals):
                         name = self.item_name(item)
                         if error is None:
                             changed = True
+                            if item not in self.announced_deliveries:
+                                restored.append(name)
                             if self.audit:
                                 self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} result=wrote")
                             self.report(f"Restored {name}. Save at a bell to keep the change.")
@@ -206,6 +217,9 @@ class GameWatcher:
                                 self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} error={error}")
                             self.report(f"Could not restore {name}: {error}")
                             self.failures[item] = error
+                    self.announced_deliveries.difference_update(totals)
+                    if restored and self.on_restore:
+                        self.on_restore(restored)
                     if changed:
                         await self.observe(game, trace, "after reconciliation")
         except (BridgeError, OSError, asyncio.TimeoutError) as error:

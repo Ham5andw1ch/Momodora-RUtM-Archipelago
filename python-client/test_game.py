@@ -16,6 +16,7 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         equipped = {17}
         requests = []
         messages = []
+        restored = []
         audits = []
         traces = []
         pid = 103
@@ -69,7 +70,8 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         async with listener:
             with patch.object(game, "PORT", listener.sockets[0].getsockname()[1]):
                 watcher = game.GameWatcher(lambda: received, messages.append, lambda: writable, audit=audits.append,
-                                           managed_items=lambda: game.managed_item_ids({}, {39, 56}))
+                                           managed_items=lambda: game.managed_item_ids({}, {39, 56}),
+                                           on_restore=restored.append)
                 await watcher.poll()
                 self.assertEqual(requests, [])
                 writable = True
@@ -79,6 +81,7 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(equipped)
                 self.assertEqual(dict(requests), expected)
                 self.assertTrue(any("trim result=" in line for line in audits))
+                self.assertEqual(restored, [["8", "27", "34", "43", "54"]])
                 self.assertEqual(traces[-1], traces[-2])
                 self.assertTrue(any(f"trace={traces[-1]} after reconciliation" in line for line in audits))
                 self.assertTrue(any("reconcile item=8 quantity=1 result=wrote" in line for line in audits))
@@ -89,15 +92,25 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 equipped.add(8)
                 await watcher.poll()
                 self.assertNotIn(8, inventory)
+                received.append(11)
+                watcher.note_deliveries([11])
+                await watcher.poll()
+                self.assertIn(11, inventory)
+                self.assertEqual(len(restored), 1)
+                expected[11] = 1
                 inventory.clear()
                 equipped.clear()
                 loaded = False
                 await watcher.poll()
+                received.append(13)
+                watcher.note_deliveries([13])
+                expected[13] = 1
                 loaded = True
                 await watcher.poll()
                 self.assertEqual(inventory, {})
                 await watcher.poll()
                 self.assertEqual(inventory, expected)
+                self.assertEqual(set(restored[-1]), {str(item) for item in expected})
 
                 pid = 104
                 inventory.clear()

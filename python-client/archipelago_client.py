@@ -92,6 +92,7 @@ class MomodoraContext(CommonContext):
         self.world_settings = {}
         self.gameplay_enabled = False
         self.toasts_enabled = True
+        self.inventory_watcher = None
         self.gameplay = Gameplay(self, logger.info)
 
     def show_toast(self, message, *, force=False):
@@ -106,6 +107,8 @@ class MomodoraContext(CommonContext):
         if placement:
             name = self.item_names.lookup_in_slot(placement.item, placement.player)
             if self.slot_concerns_self(placement.player):
+                if self.inventory_watcher and self.toasts_enabled and self.base_offset is not None:
+                    self.inventory_watcher.note_deliveries([placement.item - self.base_offset])
                 self.show_toast(f"Found {name}")
             else:
                 recipient = self.player_names.get(placement.player, str(placement.player))
@@ -114,9 +117,15 @@ class MomodoraContext(CommonContext):
             name = self.location_names.lookup_in_slot(location, self.slot)
             self.show_toast(f"Checked {name}")
 
+    def toast_restored(self, names):
+        label = ", ".join(names) if len(names) <= 3 else f"{len(names)} Archipelago item types"
+        self.show_toast(f"Restored {label}")
+
     def toast_received(self, first):
         new_items = [entry for entry in self.items_received[first:]
                      if entry.player != self.slot and entry.item - self.base_offset != 55]
+        if self.inventory_watcher and self.toasts_enabled:
+            self.inventory_watcher.note_deliveries(entry.item - self.base_offset for entry in new_items)
         if len(new_items) > 4:
             self.show_toast(f"Received {len(new_items)} Archipelago items")
             return
@@ -167,6 +176,8 @@ class MomodoraContext(CommonContext):
             asyncio.create_task(self.configure_gameplay())
             self.history_ready = False
             self.history_length = 0
+            if self.inventory_watcher:
+                self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
             asyncio.create_task(self.probe_item_history(self.history_probe))
         elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
@@ -227,8 +238,11 @@ async def main(args):
     except OSError as error:
         logger.warning("Could not open inventory diagnostics: %s", error)
 
-    watcher = GameWatcher(context.earned_items, logger.info, lambda: context.sync_inventory, item_name, audit=audit, managed_items=context.managed_items)
-    watcher_task = asyncio.create_task(watcher.run(), name="Momodora game watcher")
+    context.inventory_watcher = GameWatcher(
+        context.earned_items, logger.info, lambda: context.sync_inventory, item_name,
+        audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
+    )
+    watcher_task = asyncio.create_task(context.inventory_watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")
     try:
         if gui_enabled:
