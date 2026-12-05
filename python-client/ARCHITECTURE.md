@@ -65,7 +65,7 @@ flowchart LR
 | [archipelago_client.py](archipelago_client.py) | Launcher commands, Archipelago context, room history, watcher startup/shutdown, and toast routing |
 | [game.py](game.py) | Bridge framing, status calls, item-pool ownership, inventory reconciliation, and periodic inventory watcher |
 | [gameplay.py](gameplay.py) | Snapshot decoding and optional pickup/shop/death/goal event handling |
-| [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay |
+| [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
 | [client.py](client.py) | Optional terminal room client and local inventory status/sync |
 | [launcher_entry.py](launcher_entry.py) | Launcher component registered into the upstream world package |
 | [build_apworld.py](build_apworld.py) | Combines upstream rules, local client files, and bridge build artifacts into the APWorld zip |

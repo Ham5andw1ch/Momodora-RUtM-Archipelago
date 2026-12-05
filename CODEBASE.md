@@ -44,7 +44,7 @@ The optional startup proxy launches the bridge beside the game. It is an alterna
 - The bridge is a loopback TCP line protocol on port `43807`, versioned by its initial `momodora-memory/1` greeting. Python requests are implemented in [game.py](python-client/game.py); dispatch and response formatting are in [MemoryHost.cs](memory-helper/MemoryHost.cs).
 - Shop placement names flow from Archipelago scouts through [gameplay.py](python-client/gameplay.py) to the bridge's `shop-set` request, which writes the shop title and second-page description. While the dialogue is open, `shop-label` repairs text and `shop-hold` supplies temporary sold-out placeholders. The client clears those placeholders on dialogue close.
 - The gameplay snapshot carries player form so the Archipelago client can send the first transformation message.
-- The overlay receives bounded loopback UDP messages on port `43808`; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
+- The overlay receives bounded loopback UDP messages on port `43808` with optional RGB spans; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
 - The APWorld build combines the upstream world rules with this client and the compiled bridge artifacts. [build_apworld.py](python-client/build_apworld.py) is the packaging entry point; do not treat the generated archive as the authoritative source for the upstream rules.
 - The memory bridge keeps item IDs and remaining uses aligned when editing inventory. It also repairs equipped uses for unlimited-use deliveries using the 1.07 item data.
 

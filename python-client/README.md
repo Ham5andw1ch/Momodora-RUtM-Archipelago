@@ -85,6 +85,9 @@ Archipelago Launcher. Keep the original graphics DLL under its existing backup
 name.
 
 Momodora Client shows newly received items and server-acknowledged checks.
+Item names follow the Archipelago client palette for progression, useful, trap,
+and filler items. Player names follow the same palette for your slot, shared
+slots that include you, and other players.
 Connecting to a room with existing history does not replay old receipt toasts.
 When inventory sync restores missing items to a loaded save, it shows their
 names or one summary for a larger batch. Up to

@@ -71,6 +71,7 @@ The gameplay snapshot ends with the player form read from the loaded 1.07 save s
 - A new item/location address belongs in `Sources107.cs`; inventory policy and safe mutation belong in `GameMemory.cs`.
 - Never reuse a 1.07 offset for another executable build without validating its memory layout. `GameMemory.Attach` and the loader deliberately reject unknown image sizes.
 - Keep observations read-only. For mutations, prefer expected-value checks and the existing `MemoryChange` application/rollback path rather than direct writes.
+- The overlay accepts legacy `MOMO1` plain-text toasts and `MOMO2` toasts with inline RGB spans over loopback UDP. Colored spans share the same wrapping and fade as the rest of the toast.
 - The loader and overlay are optional. `build.sh` is the minimum build for the Python Archipelago client and manual bridge workflow.
 
 ## Build

@@ -4,6 +4,7 @@ import logging
 from uuid import uuid4
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
+from NetUtils import RawJSONtoTextParser
 
 from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import Gameplay
@@ -94,34 +95,55 @@ class MomodoraContext(CommonContext):
         self.world_settings = {}
         self.gameplay_enabled = False
         self.toasts_enabled = True
+        self.toast_parser = RawJSONtoTextParser(self)
         self.inventory_watcher = None
         self.gameplay = Gameplay(self, logger.info)
 
-    def show_toast(self, message, *, force=False):
+    def show_toast(self, message, *spans, force=False):
         if self.toasts_enabled or force:
             try:
-                send_toast(message)
+                send_toast(message, *spans)
             except OSError as error:
                 logger.warning("Could not deliver the Momodora toast: %s", error)
+
+    def toast_span(self, text, **fields):
+        node = {"text": text, **fields}
+        name = self.toast_parser.handle_node(node)
+        return " ".join(name.split()), node["color"]
+
+    def toast_player(self, slot):
+        if slot in self.player_names:
+            return self.toast_span(str(slot), type="player_id")
+        return self.toast_span("Archipelago" if slot == 0 else str(slot), type="player_name")
 
     def toast_location(self, location):
         placement = self.locations_info.get(location)
         if placement:
-            name = self.item_names.lookup_in_slot(placement.item, placement.player)
+            item = self.toast_span(str(placement.item), type="item_id",
+                                   player=placement.player, flags=placement.flags)
             if self.slot_concerns_self(placement.player):
                 if self.inventory_watcher and self.toasts_enabled and self.base_offset is not None:
                     self.inventory_watcher.note_deliveries([placement.item - self.base_offset])
-                self.show_toast(f"Found {name}")
+                self.show_toast("Found ", item)
             else:
-                recipient = self.player_names.get(placement.player, str(placement.player))
-                self.show_toast(f"Sent {name} to {recipient}")
+                self.show_toast("Sent ", item, (" to ", None), self.toast_player(placement.player))
         else:
             name = self.location_names.lookup_in_slot(location, self.slot)
             self.show_toast(f"Checked {name}")
 
     def toast_restored(self, names):
-        label = ", ".join(names) if len(names) <= 3 else f"{len(names)} Archipelago item types"
-        self.show_toast(f"Restored {label}")
+        if len(names) > 3:
+            self.show_toast(f"Restored {len(names)} Archipelago item types")
+            return
+        flags = {}
+        if self.base_offset is not None:
+            flags = {item_name(entry.item - self.base_offset): entry.flags for entry in self.items_received}
+        spans = []
+        for name in names:
+            if spans:
+                spans.append((", ", None))
+            spans.append(self.toast_span(name, type="item_name", flags=flags.get(name, 0)))
+        self.show_toast("Restored ", *spans)
 
     def toast_received(self, first):
         new_items = [entry for entry in self.items_received[first:]
@@ -132,9 +154,8 @@ class MomodoraContext(CommonContext):
             self.show_toast(f"Received {len(new_items)} Archipelago items")
             return
         for entry in new_items:
-            name = item_name(entry.item - self.base_offset)
-            sender = self.player_names.get(entry.player, "Archipelago" if entry.player == 0 else str(entry.player))
-            self.show_toast(f"Received {name} from {sender}")
+            item = self.toast_span(item_name(entry.item - self.base_offset), type="item_name", flags=entry.flags)
+            self.show_toast("Received ", item, (" from ", None), self.toast_player(entry.player))
 
     async def configure_gameplay(self):
         await self.update_death_link(self.gameplay_enabled and bool(self.world_settings.get("deathlink")))

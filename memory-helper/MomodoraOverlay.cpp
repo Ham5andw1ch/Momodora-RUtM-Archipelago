@@ -4,9 +4,13 @@
 #include <d3d9.h>
 
 #include <algorithm>
+#include <charconv>
+#include <cfloat>
 #include <cstring>
 #include <deque>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
@@ -18,9 +22,18 @@ constexpr ULONGLONG LifetimeMs = 3500;
 constexpr ULONGLONG FadeMs = 750;
 constexpr unsigned MaxToasts = 4;
 
+constexpr ImU32 DefaultTextColor = IM_COL32(255, 244, 221, 0);
+
+struct ColorSpan
+{
+    size_t start;
+    ImU32 color;
+};
+
 struct Toast
 {
     std::string text;
+    std::vector<ColorSpan> colors;
     ULONGLONG started;
 };
 
@@ -65,29 +78,85 @@ void OpenToastSocket()
     WSACleanup();
 }
 
+bool ParseToast(const char *packet, const char *end, Toast &toast)
+{
+    constexpr int prefixSize = 6;
+    if (end - packet <= prefixSize)
+        return false;
+    const bool colored = std::memcmp(packet, "MOMO2 ", prefixSize) == 0;
+    if (!colored && std::memcmp(packet, "MOMO1 ", prefixSize) != 0)
+        return false;
+
+    toast.colors.push_back({0, DefaultTextColor});
+    for (const char *cursor = packet + prefixSize; cursor < end;)
+    {
+        const unsigned char ch = *cursor++;
+        if (colored && ch == 0x1f)
+        {
+            if (end - cursor < 6)
+                return false;
+            unsigned rgb = 0;
+            const auto result = std::from_chars(cursor, cursor + 6, rgb, 16);
+            if (result.ptr != cursor + 6 || result.ec != std::errc())
+                return false;
+            toast.colors.push_back({toast.text.size(),
+                IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 0)});
+            cursor += 6;
+        }
+        else if (ch >= 32 && ch <= 126)
+            toast.text.push_back(static_cast<char>(ch));
+        else
+            return false;
+    }
+    return !toast.text.empty();
+}
+
 void ReceiveToasts(ULONGLONG now)
 {
     OpenToastSocket();
     if (toastSocket == INVALID_SOCKET)
         return;
 
-    constexpr char prefix[] = "MOMO1 ";
     char buffer[256];
     for (unsigned i = 0; i < 16; ++i)
     {
         int size = recv(toastSocket, buffer, sizeof(buffer), 0);
         if (size <= 0)
             break;
-        const int start = sizeof(prefix) - 1;
-        if (size <= start || std::memcmp(buffer, prefix, start) != 0)
-            continue;
-        std::string message(buffer + start, size - start);
-        if (message.find_first_of("\r\n\t") != std::string::npos ||
-            message.find('\0') != std::string::npos)
+        Toast toast{{}, {}, now};
+        if (!ParseToast(buffer, buffer + size, toast))
             continue;
         if (toasts.size() == MaxToasts)
             toasts.pop_front();
-        toasts.push_back({message, now});
+        toasts.push_back(std::move(toast));
+    }
+}
+
+void DrawToastText(ImDrawList *draw, const Toast &toast, ImVec2 position,
+    float fontSize, float wrap, float opacity)
+{
+    ImFont *font = ImGui::GetFont();
+    const ImU32 alpha = IM_COL32(0, 0, 0, static_cast<int>(255 * opacity));
+    const char *begin = toast.text.data();
+    const char *end = begin + toast.text.size();
+    size_t span = 0;
+    for (const char *line = begin; line < end; position.y += fontSize)
+    {
+        const char *lineEnd = font->CalcWordWrapPositionA(fontSize / font->FontSize, line, end, wrap);
+        lineEnd = std::max(lineEnd, line + 1);
+        float x = position.x;
+        while (line < lineEnd)
+        {
+            while (span + 1 < toast.colors.size() && begin + toast.colors[span + 1].start <= line)
+                ++span;
+            const char *runEnd = span + 1 < toast.colors.size()
+                ? std::min(lineEnd, begin + toast.colors[span + 1].start) : lineEnd;
+            draw->AddText(font, fontSize, ImVec2(x, position.y), toast.colors[span].color | alpha, line, runEnd);
+            x += font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line, runEnd).x;
+            line = runEnd;
+        }
+        while (line < end && *line == ' ')
+            ++line;
     }
 }
 
@@ -143,8 +212,7 @@ void DrawToasts(IDirect3DDevice9 *device)
         const float x = (io.DisplaySize.x - width) * 0.5f;
         draw->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height),
             IM_COL32(18, 18, 25, static_cast<int>(225 * opacity)), 4.0f);
-        draw->AddText(ImGui::GetFont(), fontSize, ImVec2(x + padding, y + padding),
-            IM_COL32(255, 244, 221, static_cast<int>(255 * opacity)), it->text.c_str(), nullptr, wrap);
+        DrawToastText(draw, *it, ImVec2(x + padding, y + padding), fontSize, wrap, opacity);
         y += height + 5.0f;
     }
 
