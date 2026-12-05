@@ -6,7 +6,7 @@
 
 - **Complete room-specific gameplay safeguards.** The upstream mod has special logic for locked-door states, the green-leaf room, Lubella's cat-form escape, and the transformation message. The Python implementation currently covers generic source checks, Bellflower, shops, DeathLink, fast-kill, and victory handling, but not all of those specialized behaviors. [`gameplay.py:130-136`](python-client/gameplay.py#L130) [`Randomizer.cs:596-688`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L596) [`Randomizer.cs:1141-1152`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L1141)
 
-- **Finish shop parity.** Verify an actual purchase, a sold-out entry at a second merchant that shares the same location, and placeholder cleanup after leaving the room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
+- **Finish shop parity.** Verify a sold-out entry at a second merchant that shares the same location, and placeholder cleanup after leaving the room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
 
 - **Verify every location type in a live game.** Generic source-delta detection is implemented, but full parity still needs live testing for all 83 mapped sources, especially transient, positional, no-hit, leaf, vitality, bug, and boss-related checks. [`gameplay.py:121-136`](python-client/gameplay.py#L121) [`Sources107.cs:19-108`](memory-helper/Sources107.cs#L19)
 
@@ -17,12 +17,12 @@
 ## Shop progress
 
 - **Implemented in `b456eac`.** Randomized stock uses the short **Archipelago Item** title. The second page shows the scouted item name and its recipient when the item goes to another slot. Temporary inventory tokens mark checked locations as sold out, including locations stocked by more than one merchant.
-- **Live check.** The shop text displayed in Momodora 1.07. After the reload fix, the player reported that the shop seemed to work when retested.
-- **Simulated checks.** Covered purchase receipts, shared stock, full inventory, cleanup retries, and rebuilding shop state after a save reload. The live purchase and sold-out checks above are still pending.
+- **Live check.** The shop text displayed in Momodora 1.07. After the reload fix, the player reported that the shop seemed to work when retested. The player confirmed a successful shop purchase and verified that the game blocked a sold-out purchase without changing currency or location checks.
+- **Simulated checks.** Covered purchase receipts, shared stock, full inventory, cleanup retries, and rebuilding shop state after a save reload. The remaining live sold-out and cleanup checks are listed above.
 
 ## Priority
 
-The next shop milestone is a live purchase and sold-out check at two merchants that share a location. Older-version support and specialized room safeguards remain separate implementation goals. The location and inventory items primarily need live validation.
+Verify sold-out stock across two merchants that share a location during the next full solo randomizer run. Placeholder cleanup still needs live verification. Older-version support and specialized room safeguards remain separate implementation goals. The location and inventory items primarily need live validation.
 
 ## Disposable AP test server
 
