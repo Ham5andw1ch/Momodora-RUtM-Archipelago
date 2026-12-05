@@ -62,6 +62,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Process attachment and read-only state observations.
         public int ProcessId { get; }
         public bool IsRunning
         {
@@ -176,6 +177,7 @@ namespace Momodora.Memory
                 .Select(id => $"{id}:{ReadSource(id):R}"));
         }
 
+        // Shop stock temporarily uses item tokens so purchases can be detected safely.
         private static readonly int[] ShopTokens = { 19, 20, 29, 30 };
         private static int shopLabelProcess;
         private static long shopLabels;
@@ -327,6 +329,7 @@ namespace Momodora.Memory
             return receipts.OrderBy(id => id).ToArray();
         }
 
+        // Guarded gameplay writes and inventory reconciliation.
         public bool ReplaceBellflower(double beforeRuntime, double beforeSaved)
         {
             RequireWritableSave();
@@ -714,6 +717,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Pointer traversal and exact process-memory I/O primitives.
         internal long Follow(int root, params int[] offsets)
         {
             var address = moduleBase + root;

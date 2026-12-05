@@ -1,0 +1,55 @@
+# Memory helper
+
+This folder owns the Windows-process boundary for Momodora 1.07, plus the optional native startup proxy and Direct3D 9 toast overlay. Keep game-specific offsets and layouts here; the Python client should only speak the bridge protocol.
+
+## Runtime flow
+
+```mermaid
+flowchart TD
+    Start[Manual start or loader proxy]
+    Loader[MomodoraLoader.c<br/>validate game and launch host]
+    Python[Python client]
+    Host[MemoryHost.cs<br/>loopback TCP server]
+    Request[Request line]
+    Dispatch[Execute command]
+    Attach[GameMemory.Attach<br/>validate process and build]
+    Operation[Read, observe, or guarded write]
+    Reply[ok/error response line]
+    Source[Sources107.cs<br/>location-to-offset map]
+    Overlay[MomodoraOverlay.cpp<br/>UDP receive and D3D9 draw]
+    Game[Momodora 1.07]
+
+    Start --> Loader --> Host
+    Start --> Host
+    Python <-->|TCP 43807| Host
+    Host --> Request --> Dispatch --> Attach --> Operation --> Reply
+    Source --> Operation
+    Python -->|UDP 43808| Overlay -->|Direct3D 9| Game
+```
+
+The bridge accepts one client at a time on `127.0.0.1:43807`. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
+
+## Source map
+
+| File | Responsibility |
+| --- | --- |
+| [MemoryHost.cs](MemoryHost.cs) | CLI flags, parent-process lifetime, TCP session framing, command dispatch, and audit log |
+| [GameMemory.cs](GameMemory.cs) | 1.07 process attachment, state observations, shop token transactions, inventory trim/reconcile, and low-level process memory access |
+| [Sources107.cs](Sources107.cs) | 83 source IDs mapped to 1.07 field offsets, shop status, and room membership |
+| [MomodoraLoader.c](MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
+| [MomodoraLoader.def](MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
+| [MomodoraOverlay.cpp](MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
+| [build.sh](build.sh) | Builds `Momodora.Memory.dll` and `Momodora.MemoryHost.exe` with Mono |
+| [build-loader.sh](build-loader.sh) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay |
+
+## Change guide
+
+- A new client operation needs both a request producer in `python-client/game.py` or `python-client/gameplay.py` and a matching parser/dispatch branch in `MemoryHost.cs`.
+- A new item/location address belongs in `Sources107.cs`; inventory policy and safe mutation belong in `GameMemory.cs`.
+- Never reuse a 1.07 offset for another executable build without validating its memory layout. `GameMemory.Attach` and the loader deliberately reject unknown image sizes.
+- Keep observations read-only. For mutations, prefer expected-value checks and the existing `MemoryChange` application/rollback path rather than direct writes.
+- The loader and overlay are optional. `build.sh` is the minimum build for the Python Archipelago client and manual bridge workflow.
+
+## Build
+
+From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh` to additionally build the 32-bit Direct3D proxy; this needs the MinGW-w64 cross compilers and downloads a checksum-pinned Dear ImGui source archive on first build. Generated build products are ignored by Git.

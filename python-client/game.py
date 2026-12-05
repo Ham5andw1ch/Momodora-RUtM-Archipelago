@@ -42,6 +42,7 @@ def inventory_log():
     return path, logger.info
 
 
+# Bridge protocol and request helpers.
 class BridgeError(RuntimeError):
     pass
 
@@ -107,6 +108,7 @@ async def reconcile_inventory(game, counts):
                 yield item, None
 
 
+# Periodic inventory observation and history-gated reconciliation.
 class GameWatcher:
     def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None,
                  on_restore=None):

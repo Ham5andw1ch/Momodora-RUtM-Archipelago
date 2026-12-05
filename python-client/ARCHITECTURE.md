@@ -1,0 +1,72 @@
+# Python client architecture
+
+This folder contains two clients for the same bridge: the Archipelago Launcher client with gameplay features, and a smaller standalone terminal client for status/inventory reconciliation. The packaging script adds the Launcher client to the upstream APWorld without replacing the upstream world rules.
+
+## Launcher flow
+
+```mermaid
+flowchart TD
+    Launch[Archipelago Launcher entry]
+    Context[MomodoraContext]
+    Server[Archipelago server loop]
+    Inventory[GameWatcher<br/>history-gated inventory sync]
+    Gameplay[Gameplay<br/>checks, shops, DeathLink, goal]
+    Bridge[game.py MemoryHost client]
+    Host[C# bridge<br/>127.0.0.1:43807]
+    Toast[UDP toast sender<br/>127.0.0.1:43808]
+
+    Launch --> Context
+    Context <--> Server
+    Context --> Inventory
+    Context --> Gameplay
+    Inventory --> Bridge
+    Gameplay --> Bridge
+    Bridge <--> Host
+    Context --> Toast
+```
+
+Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling is enabled with `/gameplay on`; it uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
+
+## Build and package flow
+
+```mermaid
+flowchart LR
+    Upstream[Upstream Momodora APWorld]
+    Local[archipelago_client.py, game.py,<br/>gameplay.py, toasts.py]
+    BridgeBuild[memory-helper/build.sh]
+    Archive[momo4.apworld]
+
+    Upstream -->|world rules and data| Package[build_apworld.py]
+    Local --> Package
+    BridgeBuild -->|DLL and host executable| Package
+    Package --> Archive
+```
+
+`build_apworld.py` expects the upstream `MomodoraArchipelagoRandomizer` checkout next to this project by default. Override it with `--upstream PATH`. The archive and compiled binaries are generated artifacts; edit the local client source here and the authoritative world logic upstream.
+
+## Source map
+
+| File | Responsibility |
+| --- | --- |
+| [archipelago_client.py](archipelago_client.py) | Launcher commands, Archipelago context, room history, watcher startup/shutdown, and toast routing |
+| [game.py](game.py) | Bridge framing, status calls, item-pool ownership, inventory reconciliation, and periodic inventory watcher |
+| [gameplay.py](gameplay.py) | Snapshot decoding and optional pickup/shop/death/goal event handling |
+| [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay |
+| [client.py](client.py) | Optional terminal room client and local inventory status/sync |
+| [launcher_entry.py](launcher_entry.py) | Launcher component registered into the upstream world package |
+| [build_apworld.py](build_apworld.py) | Combines upstream rules, local client files, and bridge build artifacts into the APWorld zip |
+| [test_game.py](test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
+| [test_slot.py](test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
+| [test_toasts.py](test_toasts.py) | Toast datagram bounds and loopback behavior |
+| [test-room/README.md](test-room/README.md) | Room setup and end-to-end fixture procedure |
+
+## Follow the data
+
+- Room item history enters through `MomodoraContext.on_package`; `history_ready` prevents reconciliation against a partial history.
+- `MomodoraContext.earned_items` turns server item IDs into local IDs. `GameWatcher.poll` computes desired quantities, trims managed excess, and restores missing items through the bridge.
+- Gameplay observations are encoded by `GameMemory.ObserveGameplay`, decoded by `Snapshot.parse`, and compared with the previous snapshot before checks or other actions are sent.
+- Location offsets and pool ownership are versioned data: compare [memory-helper/Sources107.cs](../memory-helper/Sources107.cs) with the APWorld locations/items when changing coverage.
+
+## Tests
+
+Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in `test-room/README.md`.

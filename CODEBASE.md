@@ -1,0 +1,52 @@
+# Codebase map
+
+This project connects Momodora: Reverie Under the Moonlight 1.07 to an Archipelago room. The Python side owns room state and gameplay policy; the C# side is the narrow Windows-process memory boundary. Start here, then follow the area guide that matches the work.
+
+## Runtime flow
+
+```mermaid
+flowchart LR
+    Room[Archipelago server]
+    AP[Python Archipelago client]
+    CLI[Optional terminal client]
+    Watch[Inventory and gameplay watchers]
+    Bridge[C# memory bridge<br/>127.0.0.1:43807]
+    Game[Momodora 1.07]
+    ToastSender[Python toast sender]
+    Overlay[In-game overlay]
+    Loader[Optional startup proxy]
+
+    Room <-->|WebSocket protocol| AP
+    Room <-->|WebSocket protocol| CLI
+    AP --> Watch
+    CLI --> Watch
+    Watch <-->|line protocol| Bridge
+    Bridge <-->|guarded reads and writes| Game
+    AP --> ToastSender
+    ToastSender -->|UDP 43808| Overlay
+    Overlay -->|Direct3D 9 rendering| Game
+    Loader -->|starts host| Bridge
+```
+
+The optional startup proxy launches the bridge beside the game. It is an alternative to starting `Momodora.MemoryHost.exe` manually; it does not change the Python-side protocol.
+
+## Area guides
+
+| Area | Start with | Use it for |
+| --- | --- | --- |
+| Memory bridge and native overlay | [memory-helper/README.md](memory-helper/README.md) | Process attachment, game offsets, bridge commands, loader, overlay, and native builds |
+| Archipelago integration | [python-client/ARCHITECTURE.md](python-client/ARCHITECTURE.md) | Room lifecycle, inventory reconciliation, gameplay checks, packaging, and tests |
+| User setup and operation | [python-client/README.md](python-client/README.md) | Build, install, commands, safety notes, and diagnostics |
+
+## Contract boundaries
+
+- The supported game process is `MomodoraRUtM`, with the 1.07 image size checked by both the C# attachment and native loader. Addresses and layouts are build-specific; see [GameMemory.cs](memory-helper/GameMemory.cs) and [Sources107.cs](memory-helper/Sources107.cs).
+- The bridge is a loopback TCP line protocol on port `43807`, versioned by its initial `momodora-memory/1` greeting. Python requests are implemented in [game.py](python-client/game.py); dispatch and response formatting are in [MemoryHost.cs](memory-helper/MemoryHost.cs).
+- The overlay receives bounded loopback UDP messages on port `43808`; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
+- The APWorld build combines the upstream world rules with this client and the compiled bridge artifacts. [build_apworld.py](python-client/build_apworld.py) is the packaging entry point; do not treat the generated archive as the authoritative source for the upstream rules.
+
+## Checks
+
+- Python behavior tests: `python3 -m unittest discover -s python-client -p 'test_*.py'`
+- APWorld integration fixture and disposable-room procedure: [python-client/test-room/README.md](python-client/test-room/README.md)
+- The process-memory path requires a compatible Windows/Wine game process for live validation. Static Python tests do not verify game offsets or live writes.

@@ -16,6 +16,7 @@ logger = logging.getLogger("Client")
 ITEM_NAMES = {item.code: name for name, item in get_all_items().items()}
 
 
+# Launcher commands and user-facing inspection.
 def item_name(item):
     return ITEM_NAMES.get(item, f"item {item}")
 
@@ -77,6 +78,7 @@ class MomodoraCommands(ClientCommandProcessor):
         self.output(f"Automatic inventory restoration is {'on' if self.ctx.sync_inventory else 'off'}.")
 
 
+# Room lifecycle, history tracking, and launcher integration.
 class MomodoraContext(CommonContext):
     game = GAME
     items_handling = 7
@@ -226,6 +228,7 @@ class MomodoraContext(CommonContext):
         return MomodoraManager
 
 
+# Start and stop the server connection and local game watchers together.
 async def main(args):
     context = MomodoraContext(args.connect, args.password)
     context.auth = args.name

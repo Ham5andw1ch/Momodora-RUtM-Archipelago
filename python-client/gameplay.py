@@ -14,6 +14,7 @@ LOCATION_NAMES = {location.code: name for name, location in get_all_locations().
 SHOP_TOKENS = (19, 20, 29, 30)
 
 
+# The compact bridge payload is the input contract for gameplay decisions.
 @dataclass(frozen=True)
 class Snapshot:
     room: int
@@ -117,6 +118,7 @@ class Gameplay:
             self.previous = sample
         await self.send_pending()
 
+    # Convert observed game events into acknowledged Archipelago checks.
     def queue_check(self, source):
         ctx = self.ctx
         location = ctx.base_offset + source
@@ -223,6 +225,7 @@ class Gameplay:
             await ctx.send_msgs([{"cmd": "LocationChecks", "locations": sorted(self.pending_checks)}])
             self.next_send = now + 2
 
+    # Apply room rules that affect death handling and completion.
     async def deaths(self, game, sample):
         ctx = self.ctx
         settings = ctx.world_settings

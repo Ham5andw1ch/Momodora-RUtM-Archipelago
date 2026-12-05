@@ -2,6 +2,8 @@
 
 The client runs natively on Linux. The C# memory bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
 
+For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md). The project-wide index is [CODEBASE.md](../CODEBASE.md).
+
 ## Build and run
 
 1. On Linux with Mono development tools installed, run `python3 python-client/build_apworld.py` from the project root. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to point to another checkout. The build produces `python-client/momo4.apworld`, `memory-helper/Momodora.MemoryHost.exe`, and `memory-helper/Momodora.Memory.dll`.
