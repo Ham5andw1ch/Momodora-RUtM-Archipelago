@@ -6,7 +6,7 @@
 
 - **Complete room-specific gameplay safeguards.** The upstream mod has special logic for locked-door states, the green-leaf room, and Lubella's cat-form escape. The Python implementation currently covers generic source checks, Bellflower, shops, DeathLink, fast-kill, and victory handling, but not all of those specialized behaviors. [`gameplay.py:130-136`](python-client/gameplay.py#L130) [`Randomizer.cs:596-688`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L596)
 
-- **Finish shop parity.** Verify a sold-out entry at a second merchant that shares the same location. Retest that sold-out tokens are absent from the equipment menu before and after the shop dialogue while staying in the merchant's room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
+- **Finish shop parity.** Verify that the abbreviated title and full purchase prompt fit in the native shop UI, including a long item name and a remote recipient. Verify a sold-out entry at a second merchant that shares the same location. Retest that sold-out tokens are absent from the equipment menu before and after the shop dialogue while staying in the merchant's room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L194) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
 
 - **Verify every location type in a live game.** Generic source-delta detection is implemented, but full parity still needs live testing for all 83 mapped sources, especially transient, positional, no-hit, leaf, vitality, bug, and boss-related checks. [`gameplay.py:121-136`](python-client/gameplay.py#L121) [`Sources107.cs:19-108`](memory-helper/Sources107.cs#L19)
 
@@ -14,11 +14,13 @@
 
 - **Expand the automated and live test matrix.** Unit tests cover bridge framing, inventory reconciliation, item-pool coverage, and toast packets. Remaining confidence requires disposable-room tests plus live-game checks for every location category, shop purchase/reload behavior, death handling, goal variants, overlay resets, and game restart/reconnect behavior. [`test_game.py:1-180`](python-client/test_game.py#L1) [`test_slot.py:102-160`](python-client/test_slot.py#L102)
 
+- **Verify colored toasts with live room events.** Use a multiworld room to check that remote sends and receipts display the server's item classification and player colors. Include a local find and an inventory restore to cover those toast paths. [Toast routing](python-client/archipelago_client.py#L118)
+
 ## Shop progress
 
-- **Implemented in `b456eac`.** Randomized stock uses the short **Archipelago Item** title. The second page shows the scouted item name and its recipient when the item goes to another slot. Temporary inventory tokens mark checked locations as sold out, including locations stocked by more than one merchant.
+- **Implemented in `b456eac` and `8e583a1`.** Scouted stock prefixes **Archipelago Item** with **(P)**, **(U)**, **(T)**, or **(F)**. The second page shows **Purchase:** followed by the full classification, the item name, and the recipient for remote items. Temporary inventory tokens mark checked locations as sold out, including locations stocked by more than one merchant.
 - **Live check.** The shop text displayed in Momodora 1.07. After the reload fix, the player reported that the shop seemed to work when retested. The player confirmed a successful shop purchase and verified that the game blocked a sold-out purchase without changing currency or location checks.
-- **Simulated checks.** Covered purchase receipts, shared stock, full inventory, cleanup retries, and rebuilding shop state after a save reload. The remaining live sold-out and cleanup checks are listed above.
+- **Simulated checks.** Covered purchase receipts, shared stock, full inventory, cleanup retries, and rebuilding shop state after a save reload. Payload checks covered all four classifications and purchase wording for local, remote, and unscouted stock.
 
 ## Priority
 
@@ -29,6 +31,7 @@ Verify sold-out stock across two merchants that share a location during the next
 - The Karst Crest gate opened after all four Archipelago crest fragments arrived.
 - A delivered Cat Sphere displayed undefined uses and could not transform the player. The bridge now mirrors the native 1.07 inventory uses list and restores the unlimited-use value for affected items, including those already equipped. Verify repeated Cat Sphere transformations and save reload in a live room.
 - The Karst City shop's sold-out placeholders appeared as Archipelago Items in the equipment menu. Live inventory logs confirmed that all three disappeared in the adjacent room and were recreated on re-entry. Cleanup passed for that transition. The client now inserts sold-out placeholders only during shop dialogue and clears them once it closes. The equipment-menu retest is pending.
+- The in-game overlay rendered all four Archipelago item colors and both player colors during a smoke test of `cfe5823`. Screenshot pixel values matched the palette exactly, and all four synthetic toasts cleared after the display interval.
 
 ## Disposable AP test server
 
