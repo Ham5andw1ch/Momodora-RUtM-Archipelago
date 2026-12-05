@@ -3,3 +3,8 @@ game: Momodora 4 - Reverie Under the Moonlight
 Momodora 4 - Reverie Under the Moonlight:
   bugs: true
   vitality: true
+  plando_items:
+    - item: Astral Charm
+      location: Bellflower - Sacred Ordalia Grove
+      world: MomodoraTest
+      force: true

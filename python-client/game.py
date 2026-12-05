@@ -13,6 +13,10 @@ HOST = "127.0.0.1"
 PORT = 43807
 GAME = "Momodora 4 - Reverie Under the Moonlight"
 FINAL_BOSS_CLEAR = 55
+# These entries can leave the scanned inventory when equipped. Recheck them
+# on death or reload, and let repeatable and progression-specific items refresh.
+EQUIPPABLE_IDS = frozenset({2, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 18, 21, 23, 24,
+                            25, 26, 31, 32, 35, 36, 38, 39, 40, 41, 44, 46, 47, 48})
 
 
 def inventory_log():
@@ -78,14 +82,18 @@ async def game_status(item_name=str):
         return f"Room {room} | saves {saves} | deaths {deaths} | inventory {items or 'empty'}"
 
 
-async def reconcile_inventory(game, earned_items):
+async def reconcile_inventory(game, earned_items, verified=None):
     counts = Counter(item for item in earned_items if 0 < item < FINAL_BOSS_CLEAR)
     for item, quantity in counts.items():
+        if verified is not None and item in verified:
+            continue
         try:
             changed = await game.request(f"reconcile {item} {quantity}")
         except BridgeError as error:
             yield item, str(error)
         else:
+            if verified is not None and item in EQUIPPABLE_IDS:
+                verified.add(item)
             if changed == "True":
                 yield item, None
 
@@ -102,6 +110,13 @@ class GameWatcher:
         self.audit = audit
         self.last_inventory = None
         self.last_decision = None
+        self.loaded_on_previous_poll = False
+        self.verified_equipment = set()
+        self.last_deaths = None
+
+    def reset_inventory_tracking(self):
+        self.verified_equipment.clear()
+        self.last_deaths = None
         self.loaded_on_previous_poll = False
 
     async def observe(self, game, trace, stage):
@@ -128,12 +143,12 @@ class GameWatcher:
                 if pid != self.process:
                     self.report(f"Attached to Momodora 1.07 (PID {pid}).")
                     self.process = pid
-                    self.loaded_on_previous_poll = False
+                    self.reset_inventory_tracking()
                     self.failures.clear()
                     if self.audit:
                         self.audit(f"trace={trace} attached pid={pid}")
                 if await game.request("in-game") != "True":
-                    self.loaded_on_previous_poll = False
+                    self.reset_inventory_tracking()
                     self.status("Waiting for a loaded Momodora save.")
                     if self.audit and self.last_inventory != "no loaded save":
                         self.audit(f"trace={trace} no loaded save")
@@ -155,8 +170,12 @@ class GameWatcher:
                         self.audit(f"trace={trace} enabled={enabled} conversation={in_conversation} settled={settled} earned={summary}")
                         self.last_decision = decision
                 if earned is not None and enabled and settled and not in_conversation:
+                    deaths = await game.request("deaths")
+                    if deaths != self.last_deaths:
+                        self.verified_equipment.clear()
+                        self.last_deaths = deaths
                     changed = False
-                    async for item, error in reconcile_inventory(game, earned):
+                    async for item, error in reconcile_inventory(game, earned, self.verified_equipment):
                         name = self.item_name(item)
                         if error is None:
                             changed = True
@@ -175,7 +194,7 @@ class GameWatcher:
             if self.process is not None and self.audit:
                 self.audit(f"trace={trace} disconnected error={error or type(error).__name__}")
             self.process = None
-            self.loaded_on_previous_poll = False
+            self.reset_inventory_tracking()
             self.last_inventory = None
             self.last_decision = None
             self.failures.clear()

@@ -104,6 +104,99 @@ namespace Momodora.Memory
             new Source(false, 0x7C0), // 82
         };
 
+        // Each row is indexed by AP location ID. Shop IDs reuse stock across rooms.
+        private static readonly int[][] Rooms =
+        {
+            new[] { 25 }, // 0
+            new[] { 37 }, // 1
+            new[] { 70, 64 }, // 2
+            new[] { 90 }, // 3
+            new[] { 134 }, // 4
+            new[] { 191 }, // 5
+            new[] { 113 }, // 6
+            new[] { 117 }, // 7
+            new[] { 63 }, // 8
+            new[] { 63, 111 }, // 9
+            new[] { 63, 181, 187 }, // 10
+            new[] { 127 }, // 11
+            new[] { 127 }, // 12
+            new[] { 160 }, // 13
+            new[] { 181 }, // 14
+            new[] { 187 }, // 15
+            new[] { 187 }, // 16
+            new[] { 205 }, // 17
+            new[] { 205 }, // 18
+            new[] { 205 }, // 19
+            new[] { 204 }, // 20
+            new[] { 220 }, // 21
+            new[] { 269 }, // 22
+            new[] { 261 }, // 23
+            new[] { 126 }, // 24
+            new[] { 149 }, // 25
+            new[] { 162 }, // 26
+            new[] { 103 }, // 27
+            new[] { 83 }, // 28
+            new[] { 52 }, // 29
+            new[] { 46 }, // 30
+            new[] { 53 }, // 31
+            new[] { 73 }, // 32
+            new[] { 141 }, // 33
+            new[] { 193 }, // 34
+            new[] { 153 }, // 35
+            new[] { 104 }, // 36
+            new[] { 97 }, // 37
+            new[] { 212 }, // 38
+            new[] { 39 }, // 39
+            new[] { 47 }, // 40
+            new[] { 67 }, // 41
+            new[] { 81 }, // 42
+            new[] { 144 }, // 43
+            new[] { 168 }, // 44
+            new[] { 191 }, // 45
+            new[] { 108 }, // 46
+            new[] { 35 }, // 47
+            new[] { 58 }, // 48
+            new[] { 185 }, // 49
+            new[] { 199 }, // 50
+            new[] { 205 }, // 51
+            new[] { 209 }, // 52
+            new[] { 270 }, // 53
+            new[] { 246 }, // 54
+            new[] { 264 }, // 55
+            new[] { 41 }, // 56
+            new[] { 50 }, // 57
+            new[] { 62 }, // 58
+            new[] { 78 }, // 59
+            new[] { 170 }, // 60
+            new[] { 191 }, // 61
+            new[] { 183 }, // 62
+            new[] { 40 }, // 63
+            new[] { 56 }, // 64
+            new[] { 123 }, // 65
+            new[] { 152 }, // 66
+            new[] { 155 }, // 67
+            new[] { 156 }, // 68
+            new[] { 102 }, // 69
+            new[] { 103 }, // 70
+            new[] { 211 }, // 71
+            new[] { 249 }, // 72
+            new[] { 255 }, // 73
+            new[] { 214 }, // 74
+            new[] { 213 }, // 75
+            new[] { 142 }, // 76
+            new[] { 195 }, // 77
+            new[] { 105 }, // 78
+            new[] { 60 }, // 79
+            new[] { 163 }, // 80
+            new[] { 163 }, // 81
+            new[] { 163 }, // 82
+        };
+
+        internal static bool IsInRoom(int index, int room) =>
+            Array.IndexOf(Rooms[index], room) >= 0;
+
+        internal static bool IsShop(int index) => Sources[index].Shop;
+
         internal static long Address(GameMemory game, int index)
         {
             if (index < 0 || index >= Sources.Length)

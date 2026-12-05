@@ -7,11 +7,11 @@ plando to send fixed items from TestHarness to MomodoraTest.
 ## Generate and host
 
 Use Archipelago with the launcher-enabled `momo4.apworld` installed. Generate
-with both YAML files with **items plando enabled** and seed **10407**. For a
+with both YAML files staged in a directory by themselves, with **items plando enabled** and seed **10408**. For a
 source install:
 
 ```sh
-python -O Generate.py --seed 10407 --plando items --player_files_path /path/to/test-room --outputpath /path/to/output
+python -O Generate.py --seed 10408 --plando items --player_files_path /path/to/staged-yamls --outputpath /path/to/output
 python MultiServer.py /path/to/output/AP_SEED.zip --host 127.0.0.1 --port 38281 --disable_save
 ```
 
@@ -63,6 +63,15 @@ reloading that same save. This makes any missing persisted items visible.
 For the existing-save test, keep the save from the first scenario as the
 baseline before the operator queues the counter batch.
 
-The current game client can receive items. Reporting in-game checks to the
-room is still pending. The status command supplies the server-side observation
-for testing that feature once it is wired up.
+The status command supplies the server-side observation for the outbound
+check test below.
+
+## First outbound pickup test
+
+Use the fixture generated from both current YAML files. The first Bellflower
+picked up by **MomodoraTest** in room 25 is assigned to **TestHarness** as
+Astral Charm. Start a throwaway save before entering the pickup room. Enable
+`/gameplay on` before taking the pickup, and use `/inventory_sync on` for
+incoming items. Wait until the pickup dialogue closes. The client should
+report one server acknowledgment, the harness should receive Astral Charm,
+and the received pickup should not leave native Bellflower charges behind.

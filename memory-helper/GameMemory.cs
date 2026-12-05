@@ -112,6 +112,91 @@ namespace Momodora.Memory
                 $"passiflora={ReadDouble(state + 0x9d0):R} missive={ReadDouble(state + 0x400):R}";
         }
 
+        public string ObserveGameplay()
+        {
+            RequireLoadedSave();
+            int room = Room;
+            var state = SaveState();
+            var baseState = Follow(0x2379600, 0x0, 0x4);
+            var player = Follow(0x2371EA8, 0x4);
+            var charges = Follow(0x23782F4, 0x14, 0x0);
+            var checkedSources = Enumerable.Range(0, 83)
+                .Where(id => !Sources107.IsShop(id) && Sources107.IsInRoom(id, room) && ReadSource(id) == 1);
+            return $"{room}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{ReadDouble(player):R}|" +
+                $"{ReadDouble(baseState + 0xAC0):R}|{ReadDouble(baseState + 0x670) != 0}|" +
+                $"{ReadDouble(charges + 0x1c0):R}|{ReadDouble(state + 0x3f0):R}|" +
+                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}";
+        }
+
+        public string ObserveShopStock()
+        {
+            RequireLoadedSave();
+            var room = Room;
+            return string.Join(",", Enumerable.Range(8, 12)
+                .Where(id => Sources107.IsInRoom(id, room))
+                .Select(id => $"{id}:{ReadSource(id):R}"));
+        }
+
+        public bool ReplaceBellflower(double beforeRuntime, double beforeSaved)
+        {
+            RequireWritableSave();
+            if (Room != 25 || ReadSource(0) != 1)
+                return false;
+            if (beforeRuntime < 0 || beforeSaved < 0 ||
+                double.IsNaN(beforeRuntime) || double.IsNaN(beforeSaved))
+                throw new ArgumentOutOfRangeException(nameof(beforeRuntime));
+
+            long state = SaveState();
+            long runtime = Follow(0x23782F4, 0x14, 0x0) + 0x1c0;
+            long saved = state + 0x3f0;
+            double runtimeDelta = ReadDouble(runtime) - beforeRuntime;
+            double savedDelta = ReadDouble(saved) - beforeSaved;
+            if (runtimeDelta <= 0 || runtimeDelta > 3 || savedDelta != runtimeDelta)
+                return false;
+
+            var changes = new List<MemoryChange>();
+            QueueDouble(changes, runtime, beforeRuntime);
+            QueueDouble(changes, saved, beforeSaved);
+
+            var header = Follow(0x23782DC, 0x1ac);
+            var start = ReadPointer(header + 0xC);
+            var count = ReadInt32(header + 4);
+            var inventory = ReadInventory(start, count, InventoryCapacity(start));
+            if (beforeRuntime == 0 && inventory.Contains(4))
+            {
+                if (inventory[count - 1] != 4)
+                    return false;
+                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(count - 1)));
+            }
+
+            RequireWritableSave();
+            if (Room != 25 || SaveState() != state || ReadSource(0) != 1 ||
+                Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
+                ReadInt32(header + 4) != count || !MatchesMemory(changes))
+                return false;
+            ApplyChanges(changes, 4, null);
+            return true;
+        }
+
+        public void KillPlayer(int expectedRoom)
+        {
+            RequireWritableSave();
+            if (Room != expectedRoom)
+                throw new InvalidOperationException("The game changed rooms before the death could be applied.");
+            var health = Follow(0x2371EA8, 0x4);
+            if (ReadDouble(health) > 0)
+                Write(health, BitConverter.GetBytes(0.0));
+        }
+
+        private void RequireWritableSave()
+        {
+            if (!writable)
+                throw new InvalidOperationException("Start the memory bridge with --write.");
+            RequireLoadedSave();
+            if (InConversation)
+                throw new InvalidOperationException("Wait until the conversation or shop is closed.");
+        }
+
         // All item IDs exposed by the APWorld except Final Boss Clear, which is an event.
         private static readonly HashSet<int> ItemIds = new HashSet<int> {
             1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24,
@@ -219,9 +304,19 @@ namespace Momodora.Memory
             if (InConversation || !InGame || SaveState() != state || Room != room ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
                 ReadInt32(countAddress) != count ||
-                changes.Any(change => !Read(change.Address, change.Before.Length).SequenceEqual(change.Before)))
+                !MatchesMemory(changes))
                 throw new InvalidOperationException("The game changed while preparing the inventory update. Try again.");
 
+            ApplyChanges(changes, id, audit);
+            audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (addEntry ? 1 : 0)}");
+            return true;
+        }
+
+        private bool MatchesMemory(List<MemoryChange> changes) =>
+            changes.All(change => Read(change.Address, change.Before.Length).SequenceEqual(change.Before));
+
+        private void ApplyChanges(List<MemoryChange> changes, int id, Action<string> audit)
+        {
             int attempted = 0;
             try
             {
@@ -246,8 +341,6 @@ namespace Momodora.Memory
                     throw new AggregateException("Inventory update and memory rollback failed.", failures);
                 throw;
             }
-            audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (addEntry ? 1 : 0)}");
-            return true;
         }
 
         internal static int ChargeCapacity(int id, int quantity)

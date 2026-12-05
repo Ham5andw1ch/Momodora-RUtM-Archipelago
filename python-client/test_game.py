@@ -31,6 +31,8 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                         result = str(pid)
                     elif command in ("in-game", "conversation"):
                         result = str(command == "in-game" and loaded)
+                    elif command == "deaths":
+                        result = "0"
                     elif command.startswith("observe "):
                         traces.append(command.split()[1])
                         result = f"room=21 saves=0 items={inventory}"
@@ -62,6 +64,9 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 count = len(messages)
                 await watcher.poll()
                 self.assertEqual(len(messages), count)
+                del inventory[8]  # An equipped passive can leave the scanned list.
+                await watcher.poll()
+                self.assertNotIn(8, inventory)
                 inventory.clear()
                 loaded = False
                 await watcher.poll()

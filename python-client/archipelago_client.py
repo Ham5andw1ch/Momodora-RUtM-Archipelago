@@ -4,7 +4,8 @@ import logging
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
 
-from .game import GAME, GameWatcher, game_status, inventory_log
+from .game import GAME, GameWatcher, game_status, inventory_log, open_game
+from .gameplay import Gameplay
 from .Items import get_all_items
 
 logger = logging.getLogger("Client")
@@ -28,6 +29,27 @@ class MomodoraCommands(ClientCommandProcessor):
 
         asyncio.create_task(display())
 
+    def _cmd_gameplay(self, mode=""):
+        """Use /gameplay on to enable experimental pickup, goal, and death handling."""
+        if mode in ("on", "off"):
+            self.ctx.gameplay_enabled = mode == "on"
+            asyncio.create_task(self.ctx.configure_gameplay())
+        self.output(f"Gameplay synchronization is {'on' if self.ctx.gameplay_enabled else 'off'}.")
+
+    def _cmd_shops(self):
+        """Inspect randomized shop placements received from the server."""
+        self.ctx.show_shop_placements()
+
+        async def stock():
+            try:
+                async with open_game() as game:
+                    entries = await game.request("shop-stock")
+                self.output(f"Live shop source IDs and values: {entries}" if entries else "No shop stock in this room.")
+            except (RuntimeError, OSError, asyncio.TimeoutError) as error:
+                self.output(str(error) or type(error).__name__)
+
+        asyncio.create_task(stock())
+
     def _cmd_inventory_sync(self, mode=""):
         """Use /inventory_sync on to enable inventory recovery or off to disable it."""
         if mode in ("on", "off"):
@@ -46,6 +68,35 @@ class MomodoraContext(CommonContext):
         self.history_ready = False
         self.sync_inventory = False
         self.history_length = 0
+        self.world_settings = {}
+        self.gameplay_enabled = False
+        self.gameplay = Gameplay(self, logger.info)
+
+    async def configure_gameplay(self):
+        await self.update_death_link(self.gameplay_enabled and bool(self.world_settings.get("deathlink")))
+        if self.slot is not None and self.base_offset is not None:
+            wanted = {self.base_offset + index for index in (0, *range(8, 20))}
+            locations = sorted(wanted & (self.checked_locations | self.missing_locations))
+            if locations:
+                await self.send_msgs([{"cmd": "LocationScouts", "locations": locations, "create_as_hint": 0}])
+
+    def show_shop_placements(self):
+        if self.base_offset is None:
+            logger.info("Connect to a Momodora slot first.")
+            return
+        for location in sorted(self.locations_info):
+            if 8 <= location - self.base_offset <= 19:
+                placement = self.locations_info[location]
+                logger.info("%s: %s for %s (%s)",
+                            self.location_names.lookup_in_slot(location, self.slot),
+                            self.item_names.lookup_in_slot(placement.item, placement.player),
+                            self.player_names.get(placement.player, placement.player),
+                            "checked" if location in self.checked_locations else "available")
+
+    def on_deathlink(self, data):
+        super().on_deathlink(data)
+        if self.gameplay_enabled:
+            self.gameplay.linked_death = data.get("source", "another player")
 
     async def server_auth(self, password_requested=False):
         if password_requested and not self.password:
@@ -55,7 +106,9 @@ class MomodoraContext(CommonContext):
 
     def on_package(self, cmd, args):
         if cmd == "Connected":
-            self.base_offset = args.get("slot_data", {}).get("base_offset")
+            self.world_settings = args.get("slot_data", {})
+            self.base_offset = self.world_settings.get("base_offset")
+            asyncio.create_task(self.configure_gameplay())
             self.history_ready = False
             self.history_length = 0
         elif cmd == "ReceivedItems":
@@ -101,6 +154,7 @@ async def main(args):
 
     watcher = GameWatcher(context.earned_items, logger.info, lambda: context.sync_inventory, item_name, audit=audit)
     watcher_task = asyncio.create_task(watcher.run(), name="Momodora game watcher")
+    gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")
     try:
         if gui_enabled:
             context.run_gui()
@@ -108,7 +162,8 @@ async def main(args):
         await context.exit_event.wait()
     finally:
         watcher_task.cancel()
-        await asyncio.gather(watcher_task, return_exceptions=True)
+        gameplay_task.cancel()
+        await asyncio.gather(watcher_task, gameplay_task, return_exceptions=True)
         await context.shutdown()
 
 

@@ -153,6 +153,8 @@ internal static class MemoryHost
             case "in-game": return game.InGame.ToString();
             case "conversation": return game.InConversation.ToString();
             case "room": return game.Room.ToString();
+            case "gameplay": return game.ObserveGameplay();
+            case "shop-stock": return game.ObserveShopStock();
             case "saves": return game.SaveCount.ToString("R");
             case "deaths": return game.DeathCount.ToString("R");
             case "inventory": return string.Join(",", game.ReadInventory().Select(item => item.ToString("R")));
@@ -162,6 +164,20 @@ internal static class MemoryHost
         if (fields.Length == 3 && fields[0] == "reconcile" &&
             int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
             return game.ReconcileItem(itemId, quantity, audit).ToString();
+
+        if (fields.Length == 3 && fields[0] == "replace-bellflower" &&
+            double.TryParse(fields[1], out var beforeRuntime) && double.TryParse(fields[2], out var beforeSaved))
+        {
+            bool changed = game.ReplaceBellflower(beforeRuntime, beforeSaved);
+            audit($"pickup source=0 replace_bellflower={changed}");
+            return changed.ToString();
+        }
+        if (fields.Length == 2 && fields[0] == "kill" && int.TryParse(fields[1], out var room))
+        {
+            game.KillPlayer(room);
+            audit($"kill room={room}");
+            return "True";
+        }
 
         throw new ArgumentException("Unknown memory helper request.");
     }

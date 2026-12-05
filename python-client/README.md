@@ -28,7 +28,18 @@ The client waits for the server’s full item history, then checks the loaded ga
 
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
-The remaining 1.07 parity work includes location reporting and randomized pickup replacement, shops, goal reporting, DeathLink, and the associated game-state watchers.
+## Experimental gameplay parity
+
+Use `/gameplay on` in Momodora Client to enable the first Bellflower check and
+replacement, goal reporting, DeathLink, Fast Kill, and the spider merchant
+safeguard. This is separate from `/inventory_sync on`. The only randomized
+pickup currently enabled is the Sacred Ordalia Grove Bellflower. The client
+needs to see the pickup flag transition to replace it.
+
+`/shops` shows scouted shop placements and reads the live shop source values.
+Stock replacement and purchase reporting are pending. So are the remaining
+pickup paths, item-name replacement, and broader live validation of save
+recovery, goals, and death handling.
 
 ## Inventory diagnostics
 
