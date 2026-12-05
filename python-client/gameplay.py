@@ -4,11 +4,14 @@ from dataclasses import dataclass
 from time import monotonic
 
 from .game import BridgeError, open_game
+from .Locations import get_all_locations
 
 BOSS_ROOMS = {53, 73, 141, 193, 153, 104, 97, 212, 232}
 FINAL_BOSS_ROOM = 232
 FINAL_BOSS_LOCATION = 83
 FIRST_BELLFLOWER = 0
+LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
+SHOP_TOKENS = (19, 20, 29, 30)
 
 
 @dataclass(frozen=True)
@@ -23,13 +26,15 @@ class Snapshot:
     saved_bellflower: float
     sources: frozenset[int]
     spider: float
+    room_sources: frozenset[int]
 
     @classmethod
     def parse(cls, payload):
-        room, saves, deaths, health, cutscene, talking, live, saved, sources, spider = payload.split("|")
+        room, saves, deaths, health, cutscene, talking, live, saved, sources, spider, room_sources = payload.split("|")
         return cls(int(room), float(saves), float(deaths), float(health), float(cutscene),
                    talking == "True", float(live), float(saved),
-                   frozenset(int(source) for source in sources.split(",") if source), float(spider))
+                   frozenset(int(source) for source in sources.split(",") if source), float(spider),
+                   frozenset(int(source) for source in room_sources.split(",") if source))
 
 
 class Gameplay:
@@ -47,6 +52,8 @@ class Gameplay:
         self.final_boss_seen = False
         self.goal_sent = False
         self.last_error = None
+        self.shop_room = None
+        self.shop_stock = {}
 
     def reset_world(self, scope):
         self.scope = scope
@@ -77,10 +84,16 @@ class Gameplay:
         if not ctx.gameplay_enabled or ctx.slot is None or not ctx.server or ctx.base_offset is None:
             self.previous = None
             self.pickup = None
+            if self.shop_stock:
+                await self.restore_shop()
             return
 
         scope = (ctx.server_address, getattr(ctx, "server_seed_name", ctx.seed_name), ctx.team, ctx.slot)
         if scope != self.scope:
+            if self.shop_stock:
+                await self.restore_shop()
+                if self.shop_stock:
+                    return
             self.reset_world(scope)
         await self.send_pending()
         async with open_game() as game:
@@ -88,13 +101,80 @@ class Gameplay:
                 self.previous = None
                 self.pickup = None
                 self.suppress_death = False
+                self.shop_stock.clear()
+                self.shop_room = None
                 return
             sample = Snapshot.parse(await game.request("gameplay"))
-            await self.bellflower(game, sample)
+            if ctx.sync_inventory:
+                self.field_checks(sample)
+                await self.shop_checks(game, sample)
+            else:
+                await self.bellflower(game, sample)
+                if self.shop_stock and not sample.conversation:
+                    await self.release_stock(game)
             await self.deaths(game, sample)
             await self.goal(sample)
             self.previous = sample
         await self.send_pending()
+
+    def queue_check(self, source):
+        ctx = self.ctx
+        location = ctx.base_offset + source
+        if source in LOCATION_NAMES and location in ctx.missing_locations and location not in self.pending_checks:
+            self.pending_checks.add(location)
+            self.next_send = 0
+            self.report(f"Detected {LOCATION_NAMES[source]}. Sending its location check.")
+
+    def field_checks(self, sample):
+        prior = self.previous
+        if not prior or sample.saves < prior.saves or sample.deaths != prior.deaths:
+            return
+        newly_set = (sample.sources - prior.sources) & (sample.room_sources | prior.room_sources)
+        for source in sorted(newly_set):
+            self.queue_check(source)
+
+    async def restore_shop(self):
+        async with open_game() as game:
+            if await game.request("in-game") != "True":
+                self.shop_stock.clear()
+                self.shop_room = None
+            elif await game.request("conversation") != "True":
+                await self.release_stock(game)
+
+    async def release_stock(self, game):
+        for source, (original, token) in list(self.shop_stock.items()):
+            await game.request(f"shop-set {source} {token} {original}")
+            self.shop_stock.pop(source)
+        self.shop_room = None
+
+    async def shop_checks(self, game, sample):
+        if sample.conversation:
+            return
+
+        if self.shop_stock:
+            entries = await game.request("shop-receipts " + ",".join(str(token) for _, token in self.shop_stock.values()))
+            receipts = {int(token) for token in entries.split(",") if token}
+            for source, (original, token) in list(self.shop_stock.items()):
+                if token in receipts:
+                    self.queue_check(source)
+                    await game.request(f"shop-set {source} {token} {original}")
+                    self.shop_stock.pop(source)
+            if sample.room != self.shop_room:
+                await self.release_stock(game)
+
+        if sample.room == self.shop_room:
+            return
+        stock = await game.request("shop-stock")
+        for entry, token in zip(filter(None, stock.split(",")), SHOP_TOKENS):
+            source, original = entry.split(":")
+            source = int(source)
+            location = self.ctx.base_offset + source
+            if (location not in self.ctx.missing_locations or location in self.pending_checks
+                    or source in self.shop_stock):
+                continue
+            if await game.request(f"shop-set {source} {original} {token}") == "True":
+                self.shop_stock[source] = (original, token)
+        self.shop_room = sample.room
 
     async def bellflower(self, game, sample):
         ctx = self.ctx
@@ -102,7 +182,8 @@ class Gameplay:
         if sample.room != 25:
             self.pickup = None
             return
-        if location not in ctx.missing_locations or location in self.pending_checks:
+        received_check = location in ctx.checked_locations or location in self.pending_checks
+        if location not in ctx.missing_locations and not received_check:
             return
 
         prior = self.previous
@@ -114,7 +195,7 @@ class Gameplay:
         if self.pickup is None or placement is None or sample.conversation:
             return
         belongs_here = ctx.slot_concerns_self(placement.player)
-        keeps_bellflower = belongs_here and placement.item == ctx.base_offset + 4
+        keeps_bellflower = not received_check and belongs_here and placement.item == ctx.base_offset + 4
         if not keeps_bellflower:
             result = await game.request(
                 f"replace-bellflower {self.pickup.bellflower} {self.pickup.saved_bellflower}"
@@ -122,6 +203,9 @@ class Gameplay:
             if result != "True":
                 return
         self.pickup = None
+        if received_check:
+            self.report("Removed the vanilla Bellflower from an already checked location.")
+            return
         self.pending_checks.add(location)
         self.next_send = 0
         self.report("Detected Bellflower - Sacred Ordalia Grove. Sending its location check.")

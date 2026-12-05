@@ -24,22 +24,35 @@ To uninstall, remove the proxy and the `MomodoraBridge` subfolder, restore the o
 
 ## Inventory reconciliation
 
-The client waits for the server’s full item history, then checks the loaded game periodically. It restores missing inventory entries from that history, including passives, actives, keys, and crests. Charge upgrades, Ivory Bugs, and Vitality Fragments use server quantities. The bridge updates related game fields for crests, the Fresh Spring Leaf, and key doors. It leaves existing inventory and higher local counts in place. Save at a bell to keep the changes.
+The client waits for the server’s full item history, including explicit confirmation
+when the history is empty. It then removes excess Archipelago item entries from
+the scanned inventory, reduces excess charges and counters, and restores missing
+items. Items outside the room's randomized pool are preserved, including vanilla
+no-hit rewards when Hard Mode is off. Equipment slots are read separately. Sync clears
+unearned equipped items and counts earned equipped items as present. Past
+world progress is not reset. Save at a bell to keep the
+changes. Keep sync off when opening a save you do not want to reconcile.
 
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
-## Experimental gameplay parity
+## Gameplay checks
 
-Use `/gameplay on` in Momodora Client to enable the first Bellflower check and
-replacement, goal reporting, DeathLink, Fast Kill, and the spider merchant
-safeguard. This is separate from `/inventory_sync on`. The only randomized
-pickup currently enabled is the Sacred Ordalia Grove Bellflower. The client
-needs to see the pickup flag transition to replace it.
+Use `/gameplay on` before picking up an item. It also enables inventory
+synchronization. The client watches new pickup flags for all enabled field
+locations, including bugs, vitality fragments, boss drops, and trade rewards.
+The final boss is handled through the room's goal setting. Checks already
+acknowledged by the server do not send twice, and the inventory diff removes
+excess vanilla rewards.
 
-`/shops` shows scouted shop placements and reads the live shop source values.
-Stock replacement and purchase reporting are pending. So are the remaining
-pickup paths, item-name replacement, and broader live validation of save
-recovery, goals, and death handling.
+Shops temporarily use purchase tokens to distinguish the stock slots.
+Close the shop dialogue after buying so the client can report the purchase.
+Randomized shop slots show **Archipelago Item**. Use `/shop` or `/shops`
+to see the exact item names and recipients. Native pickup text can still
+differ from what Archipelago sends.
+
+Gameplay sync also enables DeathLink, Fast Kill, and the spider merchant
+safeguard when applicable. Use a throwaway save for live coverage of each
+location type.
 
 ## Inventory diagnostics
 

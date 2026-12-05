@@ -76,6 +76,7 @@ namespace Momodora.Memory
         }
 
         public bool InConversation => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x670) != 0;
+        public bool InventoryOpen => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0xAD0) != 0;
         public bool InGame => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x790) != 0;
         public int Room => ReadInt32(moduleBase + 0x237C360);
         public double SaveCount => ReadDouble(SaveState());
@@ -95,6 +96,42 @@ namespace Momodora.Memory
             return ReadInventory(start, ReadInt32(header + 4), InventoryCapacity(start));
         }
 
+        private const int EquipmentSlotCount = 5;
+
+        private long EquipmentSlots()
+        {
+            var player = Follow(0x2371EA8, 0x4);
+            var equipment = player + 0x560;
+            const int arrayKind = 2;
+            if (ReadInt32(equipment + 12) != arrayKind)
+                throw new InvalidOperationException("The game has not initialized its equipment array.");
+
+            var array = ReadPointer(equipment);
+            var dimension = ReadPointer(array + 4);
+            if (ReadInt32(dimension) != EquipmentSlotCount)
+                throw new InvalidOperationException("Unexpected equipment slot count.");
+            return ReadPointer(dimension + 4);
+        }
+
+        public double[] ReadEquipment()
+        {
+            RequireLoadedSave();
+            return ReadEquipment(EquipmentSlots());
+        }
+
+        private double[] ReadEquipment(long slots)
+        {
+            var equipment = Read(slots, EquipmentSlotCount * 16);
+            var items = new double[EquipmentSlotCount];
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (BitConverter.ToInt32(equipment, i * 16 + 12) != 0)
+                    throw new InvalidOperationException("Unexpected equipment item type.");
+                items[i] = BitConverter.ToDouble(equipment, i * 16);
+            }
+            return items;
+        }
+
         public string ObserveInventory()
         {
             RequireLoadedSave();
@@ -105,7 +142,7 @@ namespace Momodora.Memory
             var items = ReadInventory(start, count, InventoryCapacity(start));
             return $"room={Room} saves={ReadDouble(state):R} deaths={DeathCount:R} " +
                 $"state=0x{state:X} inventory=0x{start:X} " +
-                $"items=[{string.Join(",", items)}] " +
+                $"items=[{string.Join(",", items)}] equipment=[{string.Join(",", ReadEquipment())}] " +
                 $"kinds=[{string.Join(",", Enumerable.Range(0, count).Select(index => ReadInt32(start + index * 16 + 12)))}] " +
                 $"crests={ReadDouble(state + 0x5f0):R} bugs={ReadDouble(state + 0x3C0):R} " +
                 $"vitality={ReadDouble(state + 0xAE0):R} bellflower={ReadDouble(state + 0x3f0):R} " +
@@ -120,12 +157,14 @@ namespace Momodora.Memory
             var baseState = Follow(0x2379600, 0x0, 0x4);
             var player = Follow(0x2371EA8, 0x4);
             var charges = Follow(0x23782F4, 0x14, 0x0);
-            var checkedSources = Enumerable.Range(0, 83)
-                .Where(id => !Sources107.IsShop(id) && Sources107.IsInRoom(id, room) && ReadSource(id) == 1);
+            var field = Enumerable.Range(0, 83).Where(id => !Sources107.IsShop(id)).ToArray();
+            var flags = Read(state, field.Max(Sources107.FieldOffset) + sizeof(double));
+            var checkedSources = field.Where(id => BitConverter.ToDouble(flags, Sources107.FieldOffset(id)) == 1);
+            var roomSources = field.Where(id => Sources107.IsInRoom(id, room));
             return $"{room}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{ReadDouble(player):R}|" +
                 $"{ReadDouble(baseState + 0xAC0):R}|{ReadDouble(baseState + 0x670) != 0}|" +
                 $"{ReadDouble(charges + 0x1c0):R}|{ReadDouble(state + 0x3f0):R}|" +
-                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}";
+                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}";
         }
 
         public string ObserveShopStock()
@@ -135,6 +174,157 @@ namespace Momodora.Memory
             return string.Join(",", Enumerable.Range(8, 12)
                 .Where(id => Sources107.IsInRoom(id, room))
                 .Select(id => $"{id}:{ReadSource(id):R}"));
+        }
+
+        private static readonly int[] ShopTokens = { 19, 20, 29, 30 };
+        private static int shopLabelProcess;
+        private static long shopLabels;
+
+        private long ShopLabels()
+        {
+            if (shopLabelProcess == ProcessId && shopLabels != 0)
+                return shopLabels;
+
+            var allocation = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)128, 0x3000, 0x04);
+            if (allocation == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not allocate shop labels.");
+
+            try
+            {
+                var address = allocation.ToInt64();
+                var data = new byte[128];
+                WriteShopString(data, address, 0, "Archipelago Item");
+                WriteShopString(data, address, 64, "Use /shop in Archipelago.");
+                Write(address, data);
+                shopLabelProcess = ProcessId;
+                shopLabels = address;
+                return address;
+            }
+            catch
+            {
+                VirtualFreeEx(handle, allocation, UIntPtr.Zero, 0x8000);
+                throw;
+            }
+        }
+
+        private static void WriteShopString(byte[] buffer, long address, int offset, string text)
+        {
+            // GameMaker's 32-bit string reference stores a data pointer, reference count,
+            // and byte length. These two records are rooted for the game process lifetime.
+            var bytes = System.Text.Encoding.ASCII.GetBytes(text);
+            Buffer.BlockCopy(BitConverter.GetBytes(checked((uint)(address + offset + 16))), 0, buffer, offset, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(0x10000000), 0, buffer, offset + 4, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, buffer, offset + 8, 4);
+            Buffer.BlockCopy(bytes, 0, buffer, offset + 16, bytes.Length);
+        }
+
+        private void QueueShopLabels(List<MemoryChange> changes, int token)
+        {
+            var itemInfo = Follow(0x23782F4, 0x14, 0) + token * 0x60;
+            const int stringKind = 1;
+            if (ReadInt32(itemInfo + 0x10 + 12) != stringKind ||
+                ReadInt32(itemInfo + 0x20 + 12) != stringKind)
+                throw new InvalidOperationException("Shop item text has an unexpected format.");
+
+            var labels = ShopLabels();
+            changes.Add(new MemoryChange(itemInfo + 0x10, Read(itemInfo + 0x10, 4),
+                BitConverter.GetBytes(checked((uint)labels))));
+            changes.Add(new MemoryChange(itemInfo + 0x20, Read(itemInfo + 0x20, 4),
+                BitConverter.GetBytes(checked((uint)(labels + 64)))));
+        }
+
+        public bool SetShopStock(int source, double expected, double replacement)
+        {
+            RequireWritableSave();
+            if (source < 8 || source > 18)
+                throw new ArgumentOutOfRangeException(nameof(source));
+            if (InventoryOpen)
+                return false;
+            // Installing a token is valid only in its own shop. Restoring an
+            // original value after exit is safe only if the expected token matches.
+            bool installing = ShopTokens.Contains((int)replacement);
+            if (!installing && !ShopTokens.Contains((int)expected))
+                throw new ArgumentException("Expected a shop token when restoring stock.");
+            if (installing && !Sources107.IsInRoom(source, Room))
+                return false;
+            var address = Sources107.Address(this, source);
+            if (ReadDouble(address) != expected)
+                return false;
+            if (!installing)
+            {
+                Write(address, BitConverter.GetBytes(replacement));
+                return true;
+            }
+
+            var changes = new List<MemoryChange>();
+            QueueShopLabels(changes, (int)replacement);
+            changes.Add(new MemoryChange(address, BitConverter.GetBytes(expected), BitConverter.GetBytes(replacement)));
+            RequireWritableSave();
+            if (InventoryOpen || !Sources107.IsInRoom(source, Room) || !MatchesMemory(changes))
+                return false;
+            ApplyChanges(changes, (int)replacement, null);
+            return true;
+        }
+
+        public int[] TakeShopReceipts(int[] tokens)
+        {
+            RequireWritableSave();
+            if (tokens.Any(token => !ShopTokens.Contains(token)))
+                throw new ArgumentOutOfRangeException(nameof(tokens));
+            if (InventoryOpen)
+                return new int[0];
+
+            var state = SaveState();
+            var room = Room;
+            var header = Follow(0x23782DC, 0x1ac);
+            var start = ReadPointer(header + 0xC);
+            var count = ReadInt32(header + 4);
+            var inventory = ReadInventory(start, count, InventoryCapacity(start));
+            var changes = new List<MemoryChange>();
+            var receipts = new HashSet<int>();
+            int kept = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int id = (int)inventory[i];
+                if (inventory[i] == id && tokens.Contains(id))
+                {
+                    receipts.Add(id);
+                    continue;
+                }
+                if (i != kept)
+                {
+                    var address = start + kept * 16;
+                    changes.Add(new MemoryChange(address, Read(address, 16), Read(start + i * 16, 16)));
+                }
+                kept++;
+            }
+
+            var equippedAddress = EquipmentSlots();
+            var equipped = ReadEquipment(equippedAddress);
+            for (int i = 0; i < equipped.Length; i++)
+            {
+                int id = (int)equipped[i];
+                if (equipped[i] == id && tokens.Contains(id))
+                {
+                    receipts.Add(id);
+                    QueueDouble(changes, equippedAddress + i * 16, -1);
+                }
+            }
+            if (kept != count)
+                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
+            if (changes.Count == 0)
+                return new int[0];
+
+            RequireWritableSave();
+            if (InventoryOpen || Room != room || SaveState() != state || Follow(0x23782DC, 0x1ac) != header ||
+                ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
+                !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
+                EquipmentSlots() != equippedAddress || !ReadEquipment(equippedAddress).SequenceEqual(equipped) ||
+                !MatchesMemory(changes))
+                throw new InvalidOperationException("The game changed while handling shop purchases. Try again.");
+
+            ApplyChanges(changes, 0, null);
+            return receipts.OrderBy(id => id).ToArray();
         }
 
         public bool ReplaceBellflower(double beforeRuntime, double beforeSaved)
@@ -151,6 +341,9 @@ namespace Momodora.Memory
             long saved = state + 0x3f0;
             double runtimeDelta = ReadDouble(runtime) - beforeRuntime;
             double savedDelta = ReadDouble(saved) - beforeSaved;
+            // The inventory diff may already have removed the vanilla charges.
+            if (runtimeDelta == 0 && savedDelta == 0)
+                return true;
             if (runtimeDelta <= 0 || runtimeDelta > 3 || savedDelta != runtimeDelta)
                 return false;
 
@@ -204,6 +397,133 @@ namespace Momodora.Memory
             47, 48, 49, 50, 51, 52, 53, 54
         };
 
+        public string TrimInventory(Dictionary<int, int> earned, HashSet<int> managed, Action<string> audit = null)
+        {
+            RequireWritableSave();
+            if (InventoryOpen)
+                throw new InvalidOperationException("Close the inventory menu before reconciling.");
+
+            if (managed.Any(id => !ItemIds.Contains(id)) ||
+                earned.Any(item => !ItemIds.Contains(item.Key) || item.Value < 1 || item.Value > 10000))
+                throw new ArgumentException("Invalid server item totals.");
+
+            var state = SaveState();
+            var room = Room;
+            var header = Follow(0x23782DC, 0x1ac);
+            var start = ReadPointer(header + 0xC);
+            var count = ReadInt32(header + 4);
+            var inventory = ReadInventory(start, count, InventoryCapacity(start));
+            var changes = new List<MemoryChange>();
+            var removed = new List<int>();
+            var unequipped = new List<int>();
+            var equipmentAddress = EquipmentSlots();
+            var equipment = ReadEquipment(equipmentAddress);
+            for (int slot = 0; slot < equipment.Length; slot++)
+            {
+                var value = equipment[slot];
+                int id = (int)value;
+                if (value == id && managed.Contains(id) && !earned.ContainsKey(id))
+                {
+                    QueueDouble(changes, equipmentAddress + slot * 16, -1);
+                    unequipped.Add(id);
+                }
+            }
+            var seen = new HashSet<int>();
+            int kept = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var value = inventory[i];
+                int id = (int)value;
+                if (value == id && managed.Contains(id) &&
+                    (!earned.ContainsKey(id) || !seen.Add(id)))
+                {
+                    removed.Add(id);
+                    continue;
+                }
+
+                if (kept != i)
+                {
+                    var destination = start + kept * 16;
+                    var before = Read(destination, 16);
+                    var after = Read(start + i * 16, 16);
+                    changes.Add(new MemoryChange(destination, before, after));
+                }
+                kept++;
+            }
+
+            var counters = new List<string>();
+            var charges = Follow(0x23782F4, 0x14, 0x0);
+            TrimCharge(changes, counters, "Bellflower", charges + 0x1c0, state + 0x3f0, 4, earned);
+            TrimCharge(changes, counters, "Passiflora", charges + 0x580, state + 0x9d0, 14, earned);
+            TrimCharge(changes, counters, "Tainted Missive", charges + 0x6a0, state + 0x400, 17, earned);
+            if (managed.Contains(34))
+                TrimCounter(changes, counters, "Ivory Bugs", state + 0x3C0, Quantity(earned, 34));
+
+            var fragmentAddress = state + 0xAE0;
+            var vitality = Quantity(earned, 54);
+            var current = ReadDouble(fragmentAddress);
+            if (managed.Contains(54) && current > vitality)
+            {
+                var difficulty = (int)ReadDouble(state + 0x630);
+                if (difficulty < 1 || difficulty > 4)
+                    throw new InvalidOperationException("Unexpected game difficulty.");
+                var player = Follow(0x2371EA8, 0x4);
+                var max = ReadDouble(player + 0xa0);
+                var target = Math.Max(1, max - (current - vitality) * (difficulty <= 2 ? 2 : 1));
+                QueueDouble(changes, player + 0xa0, target);
+                if (ReadDouble(player) > target)
+                    QueueDouble(changes, player, target);
+                TrimCounter(changes, counters, "Vitality Fragments", fragmentAddress, vitality);
+            }
+
+            TrimCounter(changes, counters, "Crest Fragment count", state + 0x5f0,
+                inventory.Count(item => item >= 50 && item <= 53 && !managed.Contains((int)item)) +
+                seen.Count(id => id >= 50 && id <= 53));
+            if (kept != count)
+                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
+
+            if (changes.Count == 0)
+                return "";
+
+            RequireWritableSave();
+            if (InventoryOpen || Room != room || SaveState() != state || Follow(0x23782DC, 0x1ac) != header ||
+                ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
+                !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
+                EquipmentSlots() != equipmentAddress || !ReadEquipment(equipmentAddress).SequenceEqual(equipment) ||
+                !MatchesMemory(changes))
+                throw new InvalidOperationException("The game changed while preparing the inventory diff. Try again.");
+
+            ApplyChanges(changes, 0, audit);
+            var summary = $"removed=[{string.Join(",", removed)}] unequipped=[{string.Join(",", unequipped)}] " +
+                $"reduced=[{string.Join(",", counters)}]";
+            audit?.Invoke($"inventory diff {summary}");
+            return summary;
+        }
+
+        private static int Quantity(Dictionary<int, int> earned, int id) =>
+            earned.TryGetValue(id, out var quantity) ? quantity : 0;
+
+        private void TrimCharge(List<MemoryChange> changes, List<string> counters, string name,
+            long runtime, long saved, int id, Dictionary<int, int> earned)
+        {
+            var target = ChargeCapacity(id, Quantity(earned, id));
+            var before = changes.Count;
+            TrimCounter(changes, null, name, runtime, target);
+            TrimCounter(changes, null, name, saved, target);
+            if (before != changes.Count)
+                counters.Add(name);
+        }
+
+        private void TrimCounter(List<MemoryChange> changes, List<string> counters, string name,
+            long address, double limit)
+        {
+            if (ReadDouble(address) > limit)
+            {
+                QueueDouble(changes, address, limit);
+                counters?.Add(name);
+            }
+        }
+
         public bool ReconcileItem(int id, int quantity, Action<string> audit = null)
         {
             if (!writable)
@@ -226,7 +546,9 @@ namespace Momodora.Memory
             var state = SaveState();
             var room = Room;
             var changes = new List<MemoryChange>();
-            bool addEntry = id != 54 && !inventory.Contains(id);
+            var equipmentAddress = EquipmentSlots();
+            var equipment = ReadEquipment(equipmentAddress);
+            bool addEntry = id != 54 && !inventory.Contains(id) && !equipment.Contains(id);
 
             if (id == 4 || id == 14 || id == 17)
             {
@@ -301,9 +623,10 @@ namespace Momodora.Memory
                 $"state=0x{state:X} inventory=0x{start:X} " +
                 string.Join(" ", changes.Select(change => change.Describe())));
 
-            if (InConversation || !InGame || SaveState() != state || Room != room ||
+            if (InConversation || InventoryOpen || !InGame || SaveState() != state || Room != room ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
                 ReadInt32(countAddress) != count ||
+                EquipmentSlots() != equipmentAddress || !ReadEquipment(equipmentAddress).SequenceEqual(equipment) ||
                 !MatchesMemory(changes))
                 throw new InvalidOperationException("The game changed while preparing the inventory update. Try again.");
 
@@ -458,6 +781,14 @@ namespace Momodora.Memory
         }
 
         public void Dispose() => handle.Dispose();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr VirtualAllocEx(SafeProcessHandle process, IntPtr address,
+            UIntPtr size, uint allocationType, uint protect);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool VirtualFreeEx(SafeProcessHandle process, IntPtr address,
+            UIntPtr size, uint freeType);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);

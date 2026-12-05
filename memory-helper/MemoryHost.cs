@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -132,7 +133,8 @@ internal static class MemoryHost
                     catch (Exception error) when (!(error is IOException))
                     {
                         var message = error.Message.Replace('\r', ' ').Replace('\n', ' ');
-                        if (request.StartsWith("reconcile ", StringComparison.Ordinal))
+                        if (request.StartsWith("reconcile ", StringComparison.Ordinal) ||
+                            request.StartsWith("trim-inventory ", StringComparison.Ordinal))
                             Audit($"trace={trace} request={request} error={message}");
                         writer.WriteLine("error\t" + message);
                     }
@@ -157,10 +159,41 @@ internal static class MemoryHost
             case "shop-stock": return game.ObserveShopStock();
             case "saves": return game.SaveCount.ToString("R");
             case "deaths": return game.DeathCount.ToString("R");
+            case "equipment": return string.Join(",", game.ReadEquipment().Select(item => item.ToString("R")));
             case "inventory": return string.Join(",", game.ReadInventory().Select(item => item.ToString("R")));
         }
 
         var fields = request.Split(' ');
+        if (fields.Length == 4 && fields[0] == "shop-set" && int.TryParse(fields[1], out var source) &&
+            double.TryParse(fields[2], out var expected) && double.TryParse(fields[3], out var replacement))
+            return game.SetShopStock(source, expected, replacement).ToString();
+
+        if (fields.Length == 2 && fields[0] == "shop-receipts")
+        {
+            var receipts = game.TakeShopReceipts(fields[1].Split(',').Select(int.Parse).ToArray());
+            if (receipts.Length != 0)
+                audit($"shop receipts={string.Join(",", receipts)}");
+            return string.Join(",", receipts);
+        }
+
+        if (fields.Length == 3 && fields[0] == "trim-inventory")
+        {
+            var earned = new Dictionary<int, int>();
+            if (fields[1] != "-")
+            {
+                foreach (string entry in fields[1].Split(','))
+                {
+                    var pair = entry.Split(':');
+                    if (pair.Length != 2 || !int.TryParse(pair[0], out var id) ||
+                        !int.TryParse(pair[1], out var total) || earned.ContainsKey(id))
+                        throw new ArgumentException("Invalid server item totals.");
+                    earned.Add(id, total);
+                }
+            }
+            var managed = fields[2] == "-" ? new HashSet<int>() : new HashSet<int>(fields[2].Split(',').Select(int.Parse));
+            return game.TrimInventory(earned, managed, audit);
+        }
+
         if (fields.Length == 3 && fields[0] == "reconcile" &&
             int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
             return game.ReconcileItem(itemId, quantity, audit).ToString();

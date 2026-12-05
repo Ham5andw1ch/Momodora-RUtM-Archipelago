@@ -12,7 +12,8 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
     async def test_linux_client_reconciles_mixed_items_and_recovers_after_loading(self):
         received = [8, 4, 4, 27, 34, 34, 43, 54, 54, 55]
         expected = {8: 1, 4: 2, 27: 1, 34: 2, 43: 1, 54: 2}
-        inventory = {}
+        inventory = {42: 1, 6: 1, 31: 1, 4: 5}
+        equipped = {17}
         requests = []
         messages = []
         audits = []
@@ -31,8 +32,23 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                         result = str(pid)
                     elif command in ("in-game", "conversation"):
                         result = str(command == "in-game" and loaded)
-                    elif command == "deaths":
-                        result = "0"
+                    elif command.startswith("trim-inventory "):
+                        _, payload, managed = command.split()
+                        managed = set(map(int, managed.split(",")))
+                        desired = {} if payload == "-" else dict(
+                            (int(part.split(":")[0]), int(part.split(":")[1])) for part in payload.split(",")
+                        )
+                        before = inventory.copy()
+                        old_equipped = equipped.copy()
+                        equipped.difference_update(managed - desired.keys())
+                        for item in list(inventory):
+                            if item not in managed:
+                                continue
+                            if item not in desired:
+                                del inventory[item]
+                            elif inventory[item] > desired[item]:
+                                inventory[item] = desired[item]
+                        result = "removed or reduced" if inventory != before or equipped != old_equipped else ""
                     elif command.startswith("observe "):
                         traces.append(command.split()[1])
                         result = f"room=21 saves=0 items={inventory}"
@@ -40,8 +56,9 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                         _, item, quantity = command.split()
                         item, quantity = int(item), int(quantity)
                         requests.append((item, quantity))
-                        result = str(inventory.get(item) != quantity)
-                        inventory[item] = quantity
+                        result = str(item not in equipped and inventory.get(item) != quantity)
+                        if item not in equipped:
+                            inventory[item] = quantity
                     writer.write(f"ok\t{result}\n".encode())
                     await writer.drain()
             finally:
@@ -51,23 +68,29 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         listener = await asyncio.start_server(serve, game.HOST, 0)
         async with listener:
             with patch.object(game, "PORT", listener.sockets[0].getsockname()[1]):
-                watcher = game.GameWatcher(lambda: received, messages.append, lambda: writable, audit=audits.append)
+                watcher = game.GameWatcher(lambda: received, messages.append, lambda: writable, audit=audits.append,
+                                           managed_items=lambda: game.managed_item_ids({}, {39, 56}))
                 await watcher.poll()
                 self.assertEqual(requests, [])
                 writable = True
                 await watcher.poll()
-                self.assertEqual(inventory, expected)
+                self.assertEqual(inventory, {42: 1, 6: 1, **expected})
+                self.assertNotIn(31, inventory)
+                self.assertFalse(equipped)
                 self.assertEqual(dict(requests), expected)
+                self.assertTrue(any("trim result=" in line for line in audits))
                 self.assertEqual(traces[-1], traces[-2])
                 self.assertTrue(any(f"trace={traces[-1]} after reconciliation" in line for line in audits))
-                self.assertTrue(any("reconcile item=4 quantity=2 result=wrote" in line for line in audits))
+                self.assertTrue(any("reconcile item=8 quantity=1 result=wrote" in line for line in audits))
                 count = len(messages)
                 await watcher.poll()
                 self.assertEqual(len(messages), count)
-                del inventory[8]  # An equipped passive can leave the scanned list.
+                del inventory[8]  # Equipping moves it out of the scanned list.
+                equipped.add(8)
                 await watcher.poll()
                 self.assertNotIn(8, inventory)
                 inventory.clear()
+                equipped.clear()
                 loaded = False
                 await watcher.poll()
                 loaded = True
@@ -83,6 +106,16 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 await watcher.poll()
                 self.assertEqual(inventory, expected)
                 self.assertIn("Attached to Momodora 1.07 (PID 104).", messages)
+                received.clear()
+                await watcher.poll()
+                self.assertEqual(inventory, {})
+
+    def test_managed_pool_respects_room_options(self):
+        ordinary = game.managed_item_ids({}, set())
+        hard = game.managed_item_ids({"hard_mode": True}, {39, 56})
+        self.assertTrue({6, 34, 54}.isdisjoint(ordinary))
+        self.assertTrue({6, 34, 54} <= hard)
+        self.assertTrue({1, 16, 22, 32, 42, 45}.isdisjoint(hard))
 
     def test_bridge_covers_every_apworld_inventory_id(self):
         root = Path(__file__).resolve().parent

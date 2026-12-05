@@ -8,7 +8,7 @@ import threading
 from urllib.parse import urlsplit
 import uuid
 
-from game import GAME, GameWatcher, game_status
+from game import GAME, GameWatcher, game_status, managed_item_ids
 class Room:
     def __init__(self, args):
         self.args = args
@@ -18,6 +18,9 @@ class Room:
         self.base_offset = None
         self.team = None
         self.history_ready = False
+        self.history_probe = None
+        self.world_settings = {}
+        self.locations = set()
 
     async def send(self, socket, command, **fields):
         await socket.send(json.dumps([{"cmd": command, **fields}]))
@@ -37,16 +40,25 @@ class Room:
         elif kind == "ConnectionRefused":
             raise RuntimeError("Room refused connection. " + ", ".join(packet["errors"]))
         elif kind == "Connected":
-            self.base_offset = int(packet["slot_data"]["base_offset"])
+            self.world_settings = packet["slot_data"]
+            self.base_offset = int(self.world_settings["base_offset"])
+            self.locations = {location - self.base_offset for location in
+                              packet["checked_locations"] + packet["missing_locations"]}
             self.team = packet["team"]
             self.update_players(packet)
             print("Connected. /help lists commands.")
+            self.history_probe = "momo4_history_" + uuid.uuid4().hex
+            await self.send(socket, "Get", keys=[self.history_probe])
             await self.send(socket, "GetDataPackage", games=[GAME])
         elif kind == "RoomUpdate":
             self.update_players(packet)
         elif kind == "DataPackage":
             ids = packet["data"]["games"].get(GAME, {}).get("item_name_to_id", {})
             self.names.update((item_id, name) for name, item_id in ids.items())
+        elif kind == "Retrieved" and self.history_probe in packet.get("keys", {}):
+            if not self.items:
+                self.history_ready = True
+            self.history_probe = None
         elif kind == "ReceivedItems":
             index = packet["index"]
             incoming = [(item["item"], item["location"], item["player"], item.get("flags", 0))
@@ -58,6 +70,7 @@ class Room:
                 self.items.extend(incoming[len(self.items) - index:])
             else:
                 self.history_ready = False
+                self.history_probe = None
                 await self.send(socket, "Sync")
         elif kind == "PrintJSON":
             parts = []
@@ -132,7 +145,8 @@ async def play(args):
         thread.start()
         room = Room(args)
         tasks = [asyncio.create_task(room.receive(socket)), asyncio.create_task(room.commands(socket, lines))]
-        watcher = GameWatcher(room.earned_items, print, lambda: args.sync_inventory, room.item_name)
+        watcher = GameWatcher(room.earned_items, print, lambda: args.sync_inventory, room.item_name,
+                              managed_items=lambda: managed_item_ids(room.world_settings, room.locations))
         tasks.append(asyncio.create_task(watcher.run()))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

@@ -1,10 +1,11 @@
 """Momodora integration with Archipelago's standard client window."""
 import asyncio
 import logging
+from uuid import uuid4
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
 
-from .game import GAME, GameWatcher, game_status, inventory_log, open_game
+from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import Gameplay
 from .Items import get_all_items
 
@@ -33,8 +34,15 @@ class MomodoraCommands(ClientCommandProcessor):
         """Use /gameplay on to enable experimental pickup, goal, and death handling."""
         if mode in ("on", "off"):
             self.ctx.gameplay_enabled = mode == "on"
+            if mode == "on":
+                self.ctx.sync_inventory = True
+                self.output("Inventory synchronization is on.")
             asyncio.create_task(self.ctx.configure_gameplay())
         self.output(f"Gameplay synchronization is {'on' if self.ctx.gameplay_enabled else 'off'}.")
+
+    def _cmd_shop(self):
+        """Alias for /shops."""
+        self._cmd_shops()
 
     def _cmd_shops(self):
         """Inspect randomized shop placements received from the server."""
@@ -68,6 +76,7 @@ class MomodoraContext(CommonContext):
         self.history_ready = False
         self.sync_inventory = False
         self.history_length = 0
+        self.history_probe = None
         self.world_settings = {}
         self.gameplay_enabled = False
         self.gameplay = Gameplay(self, logger.info)
@@ -75,10 +84,13 @@ class MomodoraContext(CommonContext):
     async def configure_gameplay(self):
         await self.update_death_link(self.gameplay_enabled and bool(self.world_settings.get("deathlink")))
         if self.slot is not None and self.base_offset is not None:
-            wanted = {self.base_offset + index for index in (0, *range(8, 20))}
+            wanted = {self.base_offset + index for index in range(84)}
             locations = sorted(wanted & (self.checked_locations | self.missing_locations))
             if locations:
                 await self.send_msgs([{"cmd": "LocationScouts", "locations": locations, "create_as_hint": 0}])
+
+    async def probe_item_history(self, key):
+        await self.send_msgs([{"cmd": "Get", "keys": [key]}])
 
     def show_shop_placements(self):
         if self.base_offset is None:
@@ -111,6 +123,14 @@ class MomodoraContext(CommonContext):
             asyncio.create_task(self.configure_gameplay())
             self.history_ready = False
             self.history_length = 0
+            self.history_probe = "momo4_history_" + uuid4().hex
+            asyncio.create_task(self.probe_item_history(self.history_probe))
+        elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
+            # The server sends initial ReceivedItems before replying to Get.
+            # An empty history has no ReceivedItems packet.
+            if not self.items_received:
+                self.history_ready = True
+            self.history_probe = None
         elif cmd == "ReceivedItems":
             index = args["index"]
             if index == 0 or (self.history_ready and index == self.history_length):
@@ -118,13 +138,21 @@ class MomodoraContext(CommonContext):
                 self.history_length = index + len(args["items"])
             else:
                 self.history_ready = False
+                self.history_probe = None
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
         self.history_ready = False
         self.base_offset = None
         self.history_length = 0
+        self.history_probe = None
         await super().disconnect(allow_autoreconnect)
+
+    def managed_items(self):
+        if self.base_offset is None:
+            return set()
+        locations = {location - self.base_offset for location in self.server_locations}
+        return managed_item_ids(self.world_settings, locations)
 
     def earned_items(self):
         if self.server and self.history_ready and self.base_offset is not None:
@@ -152,7 +180,7 @@ async def main(args):
     except OSError as error:
         logger.warning("Could not open inventory diagnostics: %s", error)
 
-    watcher = GameWatcher(context.earned_items, logger.info, lambda: context.sync_inventory, item_name, audit=audit)
+    watcher = GameWatcher(context.earned_items, logger.info, lambda: context.sync_inventory, item_name, audit=audit, managed_items=context.managed_items)
     watcher_task = asyncio.create_task(watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")
     try:
@@ -164,6 +192,11 @@ async def main(args):
         watcher_task.cancel()
         gameplay_task.cancel()
         await asyncio.gather(watcher_task, gameplay_task, return_exceptions=True)
+        if context.gameplay.shop_stock:
+            try:
+                await context.gameplay.restore_shop()
+            except (RuntimeError, OSError, asyncio.TimeoutError):
+                logger.warning("Could not restore shop stock. Restart Momodora to restore the native stock.")
         await context.shutdown()
 
 

@@ -197,6 +197,8 @@ namespace Momodora.Memory
 
         internal static bool IsShop(int index) => Sources[index].Shop;
 
+        internal static int FieldOffset(int index) => Sources[index].Offset;
+
         internal static long Address(GameMemory game, int index)
         {
             if (index < 0 || index >= Sources.Length)
