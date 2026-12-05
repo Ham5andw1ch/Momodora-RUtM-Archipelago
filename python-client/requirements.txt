@@ -1,0 +1,2 @@
+websockets>=13,<17
+pythonnet>=3,<4; sys_platform == "win32"
