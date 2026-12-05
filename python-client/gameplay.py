@@ -12,6 +12,7 @@ from .Locations import get_all_locations
 BOSS_ROOMS = {53, 73, 141, 193, 153, 104, 97, 212, 232}
 FINAL_BOSS_ROOM = 232
 FINAL_BOSS_LOCATION = 83
+FRESH_SPRING_LEAF = 43
 FIRST_BELLFLOWER = 0
 LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
 SHOP_TOKENS = (19, 20, 29, 30)
@@ -71,11 +72,13 @@ class Gameplay:
         self.shop_ready = False
         self.shop_needs_reset = False
         self.shop_held = set()
+        self.shop_dialogue_checks = set()
 
     def reset_world(self, scope):
         self.scope = scope
         self.shop_room = None
         self.shop_ready = False
+        self.shop_dialogue_checks.clear()
         self.previous = None
         self.pickup = None
         self.pending_checks.clear()
@@ -96,6 +99,7 @@ class Gameplay:
                     self.report(f"Gameplay bridge waiting: {error or type(error).__name__}")
                     self.last_error = str(error)
                 self.previous = None
+                self.shop_dialogue_checks.clear()
             interval = 0.1 if self.shop_stock else 0.2
             await asyncio.sleep(interval if self.ctx.slot is not None and self.ctx.base_offset is not None else 1)
 
@@ -104,11 +108,12 @@ class Gameplay:
         if ctx.slot is None or not ctx.server or ctx.base_offset is None:
             self.previous = None
             self.pickup = None
+            self.shop_dialogue_checks.clear()
             if self.shop_stock:
                 await self.restore_shop()
             return
 
-        scope = (ctx.server_address, getattr(ctx, "server_seed_name", ctx.seed_name), ctx.team, ctx.slot)
+        scope = ctx.room_scope()
         if scope != self.scope:
             if self.shop_stock:
                 await self.restore_shop()
@@ -121,6 +126,7 @@ class Gameplay:
                 self.previous = None
                 self.pickup = None
                 self.suppress_death = False
+                self.shop_dialogue_checks.clear()
                 # The game's stock can survive the title screen even if its text
                 # and inventory are rebuilt. Keep the original stock for cleanup.
                 self.shop_needs_reset = True
@@ -217,6 +223,7 @@ class Gameplay:
         return b64encode(first_page + b"\0" + second_page).decode("ascii")
 
     async def shop_checks(self, game, sample):
+        self.shop_dialogue_checks.clear()
         if sample.conversation and sample.room == self.shop_room and not self.shop_needs_reset:
             sold = {source: token for source, (_, token, _, sold) in self.shop_stock.items() if sold}
             if sold:
@@ -233,10 +240,20 @@ class Gameplay:
             for source, (_, token, description, _) in self.shop_stock.items():
                 if await game.request(f"shop-label {source} {token} {description}") != "True":
                     self.shop_needs_reset = True
+        active = {token: source for source, (_, token, _, sold) in self.shop_stock.items() if not sold}
         if sample.conversation:
+            if active and sample.room == self.shop_room and not self.shop_needs_reset:
+                # Observe purchase tokens without consuming them before dialogue closes.
+                try:
+                    inventory = await game.request("inventory")
+                    equipment = await game.request("equipment")
+                    tokens = {float(entry) for entry in (inventory + "," + equipment).split(",") if entry}
+                    self.shop_dialogue_checks.update(self.ctx.base_offset + active[token]
+                                                     for token in active.keys() & tokens)
+                except (BridgeError, ValueError):
+                    pass
             return
 
-        active = {token: source for source, (_, token, _, sold) in self.shop_stock.items() if not sold}
         if active and not self.shop_needs_reset:
             entries = await game.request("shop-receipts " + ",".join(map(str, active)))
             for receipt in filter(None, entries.split(",")):
@@ -367,7 +384,7 @@ class Gameplay:
             return
         location = ctx.base_offset + FINAL_BOSS_LOCATION
         goal = ctx.world_settings.get("goal", 0)
-        if goal == 1 and 43 not in (ctx.earned_items() or ()):
+        if goal == 1 and FRESH_SPRING_LEAF not in (ctx.earned_items() or ()):
             return
         if goal == 2 and ctx.missing_locations - {location}:
             return

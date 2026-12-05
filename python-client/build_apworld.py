@@ -13,7 +13,12 @@ def main():
     parser.add_argument("--upstream", type=Path,
                         default=project.parent / "MomodoraArchipelagoRandomizer")
     parser.add_argument("--output", type=Path, default=client / "momo4.apworld")
+    parser.add_argument("--release-output", type=Path,
+                        help="Release ZIP path (default: Momodora-Beta.zip next to the APWorld)")
     args = parser.parse_args()
+    release = args.release_output or args.output.with_name("Momodora-Beta.zip")
+    if release.resolve() == args.output.resolve():
+        parser.error("The APWorld and release ZIP must have different paths")
 
     world = args.upstream / "Archipelago" / "momo4"
     initializer = world / "__init__.py"
@@ -22,6 +27,7 @@ def main():
         parser.error("--upstream must point to the original MomodoraArchipelagoRandomizer checkout")
 
     memory = project / "memory-helper"
+    bridge_files = ("Momodora.MemoryHost.exe", "Momodora.Memory.dll")
     subprocess.run([str(memory / "build.sh")], check=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
@@ -35,7 +41,7 @@ def main():
 
         for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py"):
             archive.write(client / name, "momo4/" + name)
-        for name in ("Momodora.Memory.dll", "Momodora.MemoryHost.exe"):
+        for name in bridge_files:
             archive.write(memory / name, "momo4/" + name)
         archive.write(license_file, "momo4/LICENSE")
         archive.writestr("momo4/archipelago.json", json.dumps({
@@ -44,7 +50,16 @@ def main():
             "compatible_version": 7,
         }))
 
+    release.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(release, "w", ZIP_DEFLATED) as archive:
+        archive.write(args.output, "momo4.apworld")
+        for name in bridge_files:
+            archive.write(memory / name, name)
+        archive.write(client / "BETA_SETUP.md", "README.md")
+        archive.write(memory / "LICENSE", "LICENSE")
+
     print(args.output)
+    print(release)
 
 
 if __name__ == "__main__":

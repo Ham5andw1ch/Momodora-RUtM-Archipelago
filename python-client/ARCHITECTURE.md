@@ -67,13 +67,13 @@ flowchart LR
 
 | File | Responsibility |
 | --- | --- |
-| [archipelago_client.py](archipelago_client.py) | Launcher commands, Archipelago context, room history, watcher startup/shutdown, and toast routing |
+| [archipelago_client.py](archipelago_client.py) | Launcher status panel and commands, Archipelago context, room history, watcher startup/shutdown, and toast routing |
 | [game.py](game.py) | Bridge framing, status calls, item-pool ownership, inventory reconciliation, and periodic inventory watcher |
 | [gameplay.py](gameplay.py) | Snapshot decoding and optional pickup/shop/death/goal event handling |
 | [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
 | [client.py](client.py) | Optional terminal room client and local inventory status/sync |
 | [launcher_entry.py](launcher_entry.py) | Launcher component registered into the upstream world package |
-| [build_apworld.py](build_apworld.py) | Combines upstream rules, local client files, and bridge build artifacts into the APWorld zip |
+| [build_apworld.py](build_apworld.py) | Combines upstream rules, local client files, and bridge build artifacts into the APWorld and beta ZIP |
 | [test_game.py](test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
 | [test_slot.py](test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
 | [test_toasts.py](test_toasts.py) | Toast datagram bounds and loopback behavior |
@@ -90,3 +90,11 @@ flowchart LR
 ## Tests
 
 Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in `test-room/README.md`.
+
+## Launcher status and release bundle
+
+`MomodoraContext` presents room identity and the server's checked/missing location set. It records new confirmations on room updates and preserves that observation on same-room reconnects. Initial room history supplies the count. The gameplay watcher supplies pending checks, shop tokens observed during dialogue, DeathLink state, and the goal-report flag. The inventory watcher supplies bridge attachment and save state plus the outcome of reconciliation. Save changes leave room progress intact. The main panel displays connection, version, any action required, and room progress. A blocked inventory sync appears in Details. Details shows room identifiers, bridge diagnostics, and the inventory watcher's sync and save observations. The save state comes from the bridge's in-game signal.
+
+The optional `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
+
+`build_apworld.py` builds the bridge once, packages the launcher APWorld, and produces `Momodora-Beta.zip` with that APWorld, the same bridge binaries, and `BETA_SETUP.md` as `README.md`. Use `--release-output PATH` to change the ZIP path.

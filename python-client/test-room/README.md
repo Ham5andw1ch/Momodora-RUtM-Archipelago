@@ -74,3 +74,7 @@ Astral Charm. Connect as MomodoraTest and start a throwaway save before entering
 pickup room. Gameplay checks and inventory sync start automatically. Wait until the pickup dialogue closes. The client should
 report one server acknowledgment, the harness should receive Astral Charm,
 and the received pickup should not leave native Bellflower charges behind.
+
+## Check the launcher panel
+
+Keep the same room running while you return to Momodora's title screen and load a different throwaway save. Check that the panel moves from ready to waiting for a save, then through inventory reconciliation back to a connection line without a pending action. The room's confirmed count and the last confirmation seen in the client should persist. Disconnect and reconnect from the launcher without closing it to verify the same room progress and fresh item history. Use **Details** to see the bridge build and inventory sync state.

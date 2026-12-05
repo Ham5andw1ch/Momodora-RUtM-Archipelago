@@ -7,7 +7,7 @@ from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser,
 from NetUtils import RawJSONtoTextParser
 
 from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_ids, open_game
-from .gameplay import Gameplay
+from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
 from .Items import get_all_items
 from .toasts import send_toast
 
@@ -66,6 +66,8 @@ class MomodoraCommands(ClientCommandProcessor):
         """Use /inventory_sync on to enable inventory recovery or off to disable it."""
         if mode in ("on", "off"):
             self.ctx.sync_inventory = mode == "on"
+            if self.ctx.inventory_watcher:
+                self.ctx.inventory_watcher.invalidate_sync()
         self.output(f"Automatic inventory restoration is {'on' if self.ctx.sync_inventory else 'off'}.")
 
 
@@ -87,6 +89,9 @@ class MomodoraContext(CommonContext):
         self.toast_parser = RawJSONtoTextParser(self)
         self.inventory_watcher = None
         self.gameplay = Gameplay(self, logger.info)
+        self.confirmation_scope = None
+        self.confirmed_checks = set()
+        self.last_confirmed_check = None
 
     def show_toast(self, message, *spans, force=False):
         if self.toasts_enabled or force:
@@ -181,25 +186,53 @@ class MomodoraContext(CommonContext):
         await self.get_username()
         await self.send_connect()
 
+    def room_scope(self):
+        return (self.server_address, self.server_seed_name, self.team, self.slot)
+
+    def observe_confirmations(self, locations):
+        # AP sends a batch of IDs without individual confirmation timestamps.
+        for location in locations:
+            if location in self.server_locations and location not in self.confirmed_checks:
+                self.last_confirmed_check = location
+                self.confirmed_checks.add(location)
+
     def on_package(self, cmd, args):
         if cmd == "Connected":
             self.gameplay.linked_death = None
+            self.gameplay.previous = None
+            self.gameplay.pickup = None
+            self.gameplay.shop_dialogue_checks.clear()
+            scope = self.room_scope()
+            if self.confirmation_scope != scope:
+                self.confirmation_scope = scope
+                self.last_confirmed_check = None
+                self.confirmed_checks = set(self.checked_locations)
+            else:
+                self.observe_confirmations(args["checked_locations"])
+                self.confirmed_checks = set(self.checked_locations)
             self.world_settings = args.get("slot_data", {})
             self.base_offset = self.world_settings.get("base_offset")
             asyncio.create_task(self.configure_gameplay())
             self.history_ready = False
             self.history_length = 0
             if self.inventory_watcher:
+                self.inventory_watcher.invalidate_sync()
                 self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
             asyncio.create_task(self.probe_item_history(self.history_probe))
+        elif cmd == "RoomUpdate":
+            self.observe_confirmations(args.get("checked_locations", ()))
         elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
             # The server sends initial ReceivedItems before replying to Get.
             # An empty history has no ReceivedItems packet.
             if not self.items_received:
                 self.history_ready = True
+                if self.inventory_watcher:
+                    self.inventory_watcher.invalidate_sync()
             self.history_probe = None
         elif cmd == "ReceivedItems":
+            if args["items"] and self.inventory_watcher:
+                self.inventory_watcher.invalidate_sync()
             index = args["index"]
             if index == 0 or (self.history_ready and index == self.history_length):
                 live = self.history_ready and index == self.history_length
@@ -231,11 +264,179 @@ class MomodoraContext(CommonContext):
             return [entry.item - self.base_offset for entry in self.items_received]
         return None
 
+    def readiness(self, connected, watcher):
+        if not connected:
+            return "Waiting for room. Connect to your Momodora slot."
+        if not watcher or not watcher.bridge_connected:
+            return "Bridge unavailable. Start Momodora and the memory bridge."
+        if watcher.game_version == "Unsupported":
+            return "Unsupported game version. Launch Momodora 1.07."
+        if watcher.bridge_writable is False:
+            return "Bridge is read-only. Restart it with --write."
+        if watcher.game_version is None:
+            return "Waiting for game. Launch Momodora 1.07."
+        if not watcher.loaded_on_previous_poll:
+            return "At the title screen. Load a save or start a new game."
+        if not self.sync_inventory:
+            return "Inventory sync paused. Use /inventory_sync on to resume."
+        if not self.history_ready:
+            return "Waiting for room items. Inventory sync will start automatically."
+        if watcher.inventory_state == "Paused during dialogue":
+            return "Close dialogue to resume inventory sync."
+        if watcher.inventory_state not in {"In sync", "Sync blocked"}:
+            return "Restoring inventory. Wait for sync to finish."
+        return None
+
+    def status_panel(self):
+        connected = bool(self.server and self.slot is not None and self.base_offset is not None)
+        watcher = self.inventory_watcher
+        gameplay = self.gameplay
+        same_scope = connected and gameplay.scope == self.room_scope()
+        version = watcher.game_version if watcher else None
+        if connected:
+            slot = self.player_names.get(self.slot, self.auth or self.slot)
+            connection = f"Connected · {slot}"
+        else:
+            connection = "Awaiting slot" if self.server else "Disconnected"
+        if version == "1.07":
+            connection += f" · Momodora {version}"
+        lines = [connection]
+        action = self.readiness(connected, watcher)
+        if action:
+            lines.append(action)
+
+        if connected:
+            enabled = self.server_locations
+            confirmed = self.checked_locations & enabled
+            pending = (gameplay.pending_checks & self.missing_locations) if same_scope else set()
+            dialogue = set()
+            if same_scope and self.sync_inventory:
+                dialogue = (gameplay.shop_dialogue_checks & self.missing_locations) - pending
+            checks = f"Checks {len(confirmed)}/{len(enabled)} confirmed · {len(pending)} awaiting server"
+            if dialogue:
+                checks += f" · {len(dialogue)} shop purchase(s) waiting for dialogue to close"
+            lines.append(checks)
+            last = self.last_confirmed_check
+            last_name = "—"
+            if last is not None:
+                last_name = LOCATION_NAMES.get(last - self.base_offset) or self.location_names.lookup_in_slot(last, self.slot)
+            lines.append(f"Last confirmed check · {last_name}")
+
+            final = self.base_offset + FINAL_BOSS_LOCATION
+            queen = ("confirmed" if final in confirmed else
+                     "defeat observed" if same_scope and gameplay.final_boss_seen else "pending")
+            goal = self.world_settings.get("goal", 0)
+            progress = f"Queen {queen}"
+            if goal == 1:
+                earned = self.earned_items()
+                leaf = "waiting for item history"
+                if earned is not None:
+                    leaf = "received" if FRESH_SPRING_LEAF in earned else "pending"
+                progress = f"Fresh Spring Leaf {leaf} · {progress}"
+            elif goal == 2:
+                remaining = len((enabled - confirmed) - {final})
+                progress = f"{remaining} randomized checks remaining · {progress}"
+            goal_name = {0: "Any%", 1: "True Ending", 2: "100%"}[goal]
+            if same_scope and gameplay.goal_sent:
+                progress += " · Completion reported"
+            lines.append(f"{goal_name} goal · {progress}")
+
+            mode = self.world_settings.get("deathlink", 0)
+            mode_name = {0: "Off", 1: "Boss rooms", 2: "Always"}[mode]
+            deathlink = f"DeathLink {mode_name}"
+            threshold = self.world_settings.get("dl_amount", 1)
+            if mode and threshold > 1:
+                remaining = threshold - (gameplay.death_tally if same_scope else 0)
+                deathlink += f" · {remaining} eligible local death(s) until next link"
+            if mode and gameplay.linked_death:
+                deathlink += f" · Incoming link waiting ({gameplay.linked_death})"
+            lines.append(deathlink)
+
+        build = watcher.bridge_build if watcher else None
+        pid = watcher.process if watcher else None
+        bridge = "connected" if watcher and watcher.bridge_connected else "unavailable"
+        writable = watcher.bridge_writable if watcher else None
+        writes = {True: "write enabled", False: "read-only", None: "write status unknown"}[writable]
+        if watcher and watcher.loaded_on_previous_poll:
+            save = "Save loaded"
+        elif version == "1.07":
+            save = "No save loaded"
+        else:
+            save = "Save unknown"
+        inventory = watcher.inventory_state if connected and watcher else "Waiting for room"
+        if connected and not self.sync_inventory:
+            inventory = "Paused"
+        details = [
+            f"Game {version or 'unknown'} · Bridge {bridge}, {writes}",
+            f"{save} · Inventory sync: {inventory.lower()}",
+            f"Bridge build {build or 'unknown'} · Game PID {pid or '—'}",
+        ]
+        if connected:
+            details.insert(0, f"Archipelago slot {self.slot} · Seed {self.server_seed_name or 'unknown'}")
+        if inventory == "Sync blocked":
+            details.append("Inventory sync blocked. Close menus and check the bridge errors below.")
+        if watcher:
+            details += [message for message in (watcher.bridge_error, watcher.last_trim_error,
+                                                *sorted(set(watcher.failures.values()))) if message]
+        if same_scope and gameplay.last_error:
+            details.append(f"Gameplay bridge · {gameplay.last_error}")
+        details.append("Use /game for live inventory and /shops for randomized stock.")
+        return "\n".join(lines), "\n".join(details)
+
     def make_gui(self):
-        from kvui import GameManager
+        from kvui import GameManager  # Set up Archipelago's frozen Kivy environment first.
+
+        from kivy.clock import Clock
+        from kivy.metrics import dp
+        from kivy.uix.boxlayout import BoxLayout
+        from kivymd.uix.button import MDButton, MDButtonText
+        from kivymd.uix.label import MDLabel
 
         class MomodoraManager(GameManager):
             base_title = "Archipelago Momodora Client"
+
+            def build(self):
+                root = super().build()
+                panel = BoxLayout(orientation="vertical", size_hint_y=None, padding=(dp(10), dp(3)))
+                panel.bind(minimum_height=panel.setter("height"))
+                summary = MDLabel(size_hint_y=None, halign="left")
+                summary.bind(width=lambda label, width: setattr(label, "text_size", (width, None)),
+                             texture_size=lambda label, size: setattr(label, "height", size[1]))
+                panel.add_widget(summary)
+
+                button_text = MDButtonText(text="Details")
+                button = MDButton(button_text, style="text", size_hint_y=None, height=dp(32))
+                panel.add_widget(button)
+                details = MDLabel(size_hint_y=None, halign="left")
+
+                def refresh(_dt=0):
+                    overview, diagnostic = self.ctx.status_panel()
+                    summary.text = overview
+                    if details.parent:
+                        details.text = diagnostic
+
+                def toggle_details(_button):
+                    if details.parent:
+                        panel.remove_widget(details)
+                        button_text.text = "Details"
+                    else:
+                        panel.add_widget(details)
+                        button_text.text = "Hide details"
+                        refresh()
+
+                details.bind(width=lambda label, width: setattr(label, "text_size", (width, None)),
+                             texture_size=lambda label, size: setattr(label, "height", size[1]))
+                button.bind(on_release=toggle_details)
+                self.grid.add_widget(panel, index=2)
+                refresh()
+                self.status_refresh = Clock.schedule_interval(refresh, 0.25)
+                return root
+
+            def on_stop(self):
+                refresh = getattr(self, "status_refresh", None)
+                if refresh is not None:
+                    refresh.cancel()
+                super().on_stop()
 
         return MomodoraManager
 

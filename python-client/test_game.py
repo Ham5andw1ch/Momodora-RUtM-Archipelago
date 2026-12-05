@@ -29,7 +29,9 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
             try:
                 while raw := await reader.readline():
                     command = raw.decode().strip()
-                    if command == "pid":
+                    if command == "bridge-info":
+                        result = f"{writable}|test-build"
+                    elif command == "pid":
                         result = str(pid)
                     elif command in ("in-game", "conversation"):
                         result = str(command == "in-game" and loaded)
@@ -69,11 +71,15 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         listener = await asyncio.start_server(serve, game.HOST, 0)
         async with listener:
             with patch.object(game, "PORT", listener.sockets[0].getsockname()[1]):
-                watcher = game.GameWatcher(lambda: received, messages.append, lambda: writable, audit=audits.append,
+                watcher = game.GameWatcher(lambda: received, messages.append, lambda: True, audit=audits.append,
                                            managed_items=lambda: game.managed_item_ids({}, {39, 56}),
                                            on_restore=restored.append)
                 await watcher.poll()
                 self.assertEqual(requests, [])
+                self.assertTrue(watcher.bridge_connected)
+                self.assertFalse(watcher.bridge_writable)
+                self.assertEqual(watcher.bridge_build, "test-build")
+                self.assertEqual(watcher.inventory_state, "Read-only")
                 writable = True
                 await watcher.poll()
                 self.assertEqual(inventory, {42: 1, 6: 1, **expected})
@@ -82,12 +88,14 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dict(requests), expected)
                 self.assertTrue(any("trim result=" in line for line in audits))
                 self.assertEqual(restored, [["8", "27", "34", "43", "54"]])
+                self.assertEqual(watcher.inventory_state, "Restoring inventory")
                 self.assertEqual(traces[-1], traces[-2])
                 self.assertTrue(any(f"trace={traces[-1]} after reconciliation" in line for line in audits))
                 self.assertTrue(any("reconcile item=8 quantity=1 result=wrote" in line for line in audits))
                 count = len(messages)
                 await watcher.poll()
                 self.assertEqual(len(messages), count)
+                self.assertEqual(watcher.inventory_state, "In sync")
                 del inventory[8]  # Equipping moves it out of the scanned list.
                 equipped.add(8)
                 await watcher.poll()
@@ -102,14 +110,18 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 equipped.clear()
                 loaded = False
                 await watcher.poll()
+                self.assertFalse(watcher.loaded_on_previous_poll)
+                self.assertEqual(watcher.inventory_state, "Waiting for a save")
                 received.append(13)
                 watcher.note_deliveries([13])
                 expected[13] = 1
                 loaded = True
                 await watcher.poll()
                 self.assertEqual(inventory, {})
+                self.assertEqual(watcher.inventory_state, "Waiting for save to settle")
                 await watcher.poll()
                 self.assertEqual(inventory, expected)
+                self.assertEqual(watcher.inventory_state, "Restoring inventory")
                 self.assertEqual(set(restored[-1]), {str(item) for item in expected})
 
                 pid = 104

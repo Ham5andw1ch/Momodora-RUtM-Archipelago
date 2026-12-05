@@ -114,6 +114,11 @@ internal static class MemoryHost
                 {
                     try
                     {
+                        if (request == "bridge-info")
+                        {
+                            writer.WriteLine($"ok\t{writable}|{typeof(MemoryHost).Module.ModuleVersionId:D}");
+                            continue;
+                        }
                         if (game == null || !game.IsRunning)
                         {
                             game?.Dispose();

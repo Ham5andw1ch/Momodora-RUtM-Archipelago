@@ -77,3 +77,9 @@ The gameplay snapshot ends with the player form read from the loaded 1.07 save s
 ## Build
 
 From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh` to additionally build the 32-bit Direct3D proxy; this needs the MinGW-w64 cross compilers and downloads a checksum-pinned Dear ImGui source archive on first build. Generated build products are ignored by Git.
+
+## Launcher diagnostics
+
+The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` under protocol `momodora-memory/1`. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
+
+The beta ZIP produced by `python-client/build_apworld.py` contains the same host and library embedded in the APWorld. Manual startup and the optional startup proxy use the same binaries. See [Beta setup](../python-client/BETA_SETUP.md).

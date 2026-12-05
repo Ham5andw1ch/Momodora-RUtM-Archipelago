@@ -4,16 +4,17 @@ The client runs natively on Linux. The C# memory bridge runs beside Momodora: Re
 
 For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md). The project-wide index is [CODEBASE.md](../CODEBASE.md).
 
-## Build and run
+## Beta setup
 
-1. On Linux with Mono development tools installed, run `python3 python-client/build_apworld.py` from the project root. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to point to another checkout. The build produces `python-client/momo4.apworld`, `memory-helper/Momodora.MemoryHost.exe`, and `memory-helper/Momodora.Memory.dll`.
-2. Install the generated APWorld in Archipelago in place of any older `momo4.apworld`. It preserves the source world’s rules and IDs. Restart the Launcher and open **Momodora Client**.
-3. Keep the DLL next to the EXE. Run `Momodora.MemoryHost.exe --write` on Windows. For a Linux game running under Wine, run `wine /path/to/Momodora.MemoryHost.exe --write` with the same Wine prefix as Momodora. The bridge listens on `127.0.0.1:43807`. Keep it open. Omit `--write` for read-only inspection.
-4. Load a save in Momodora and use **Momodora Client** to connect to your Archipelago room. Gameplay checks and inventory sync start automatically. `/game` shows live inventory and `/received` shows the room’s item history. Disconnect from the room before playing a save you want to keep separate from the multiworld.
+Extract `Momodora-Beta.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld and the two matching bridge binaries. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
+
+Build the ZIP with `python3 python-client/build_apworld.py` on Linux with Mono development tools installed. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to select another checkout. The build writes `python-client/Momodora-Beta.zip` alongside `python-client/momo4.apworld` and leaves both bridge binaries in `memory-helper/`. The APWorld preserves upstream rules and IDs.
+
+The Momodora panel appears below the room connection controls. It shows the connection and game version, any action needed before play, and run progress such as confirmed checks and goal requirements. A shop token observed during dialogue is shown separately from checks queued for server confirmation. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 
 For the optional standalone terminal client, install `python-client/requirements.txt` and run `python3 python-client/client.py wss://archipelago.gg:PORT SLOT --sync-inventory`. For a room without TLS, specify `ws://HOST:PORT` explicitly. Neither Python client needs Wine or a Python process-memory package.
 
-## Start the bridge with the game
+## Optional startup proxy
 
 For the Steam 1.07 build, `./memory-helper/build-loader.sh` builds a 32-bit `d3dx9_43.dll` startup proxy using MinGW-w64 and builds the C# bridge. The native proxy loads with the game and starts the bridge without a console window. The bridge stays bound to that game process and stops when it exits. The native launcher runs in the game, and the C# memory manager stays in its own background process.
 

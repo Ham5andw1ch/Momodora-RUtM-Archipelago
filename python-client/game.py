@@ -54,6 +54,8 @@ class MemoryHost:
 
     async def read_reply(self):
         line = await asyncio.wait_for(self.reader.readline(), timeout=2)
+        if not line:
+            raise ConnectionError("The Momodora memory bridge disconnected.")
         status, _, value = line.decode("utf-8", errors="replace").rstrip("\r\n").partition("\t")
         if status != "ok":
             raise BridgeError(value or "The Momodora memory bridge disconnected.")
@@ -118,6 +120,13 @@ class GameWatcher:
         self.can_restore = can_restore
         self.item_name = item_name
         self.last_message = None
+        self.bridge_connected = False
+        self.bridge_writable = None
+        self.bridge_build = None
+        self.game_version = None
+        self.bridge_error = None
+        self.inventory_state = "Waiting for game"
+        self.inventory_revision = 0
         self.process = None
         self.failures = {}
         self.audit = audit
@@ -132,9 +141,14 @@ class GameWatcher:
         if self.loaded_on_previous_poll and self.can_restore():
             self.announced_deliveries.update(items)
 
+    def invalidate_sync(self):
+        self.inventory_revision += 1
+        self.inventory_state = "Waiting to reconcile"
+
     def reset_inventory_tracking(self):
         self.loaded_on_previous_poll = False
         self.announced_deliveries.clear()
+        self.last_trim_error = None
 
     async def observe(self, game, trace, stage):
         if not self.audit:
@@ -154,9 +168,23 @@ class GameWatcher:
 
     async def poll(self):
         trace = uuid4().hex[:12] if self.audit else None
+        revision = self.inventory_revision
+        connected = False
         try:
             async with open_game() as game:
+                connected = self.bridge_connected = True
+                try:
+                    info = await game.request("bridge-info")
+                except BridgeError:
+                    # Older hosts do not expose build metadata. The PID request below
+                    # still checks process attachment and reports its own errors.
+                    self.bridge_writable = self.bridge_build = None
+                else:
+                    writable, _, self.bridge_build = info.partition("|")
+                    self.bridge_writable = {"True": True, "False": False}.get(writable)
                 pid = await game.request("pid")
+                self.game_version = "1.07"
+                self.bridge_error = None
                 if pid != self.process:
                     self.report(f"Attached to Momodora 1.07 (PID {pid}).")
                     self.process = pid
@@ -166,6 +194,7 @@ class GameWatcher:
                         self.audit(f"trace={trace} attached pid={pid}")
                 if await game.request("in-game") != "True":
                     self.reset_inventory_tracking()
+                    self.inventory_state = "Waiting for a save"
                     self.status("Waiting for a loaded Momodora save.")
                     if self.audit and self.last_inventory != "no loaded save":
                         self.audit(f"trace={trace} no loaded save")
@@ -179,6 +208,16 @@ class GameWatcher:
                 earned = self.earned_items()
                 enabled = self.can_restore()
                 in_conversation = enabled and earned is not None and await game.request("conversation") == "True"
+                if not enabled:
+                    self.inventory_state = "Paused"
+                elif self.bridge_writable is False:
+                    self.inventory_state = "Read-only"
+                elif earned is None:
+                    self.inventory_state = "Waiting for room items"
+                elif not settled:
+                    self.inventory_state = "Waiting for save to settle"
+                elif in_conversation:
+                    self.inventory_state = "Paused during dialogue"
                 if self.audit:
                     await self.observe(game, trace, "observed")
                     summary = dict(sorted(Counter(earned).items())) if earned is not None else None
@@ -186,13 +225,15 @@ class GameWatcher:
                     if decision != self.last_decision:
                         self.audit(f"trace={trace} enabled={enabled} conversation={in_conversation} settled={settled} earned={summary}")
                         self.last_decision = decision
-                if earned is not None and enabled and settled and not in_conversation:
+                if (earned is not None and enabled and settled and not in_conversation
+                        and self.bridge_writable is not False and revision == self.inventory_revision):
                     totals = item_totals(earned)
                     desired = ",".join(f"{item}:{count}" for item, count in sorted(totals.items())) or "-"
                     try:
                         managed = ",".join(map(str, sorted(self.managed_items()))) or "-"
                         diff = await game.request(f"trim-inventory {desired} {managed}")
                     except BridgeError as error:
+                        self.inventory_state = "Sync blocked"
                         if str(error) != self.last_trim_error:
                             self.report(f"Inventory sync waiting: {error}")
                             self.last_trim_error = str(error)
@@ -204,6 +245,7 @@ class GameWatcher:
                             self.audit(f"trace={trace} trim result={diff}")
                     changed = bool(diff)
                     restored = []
+                    failed = False
                     async for item, error in reconcile_inventory(game, totals):
                         name = self.item_name(item)
                         if error is None:
@@ -214,11 +256,16 @@ class GameWatcher:
                                 self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} result=wrote")
                             self.report(f"Restored {name}. Save at a bell to keep the change.")
                             self.failures.pop(item, None)
-                        elif self.failures.get(item) != error:
+                        else:
+                            failed = True
+                        if error is not None and self.failures.get(item) != error:
                             if self.audit:
                                 self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} error={error}")
                             self.report(f"Could not restore {name}: {error}")
                             self.failures[item] = error
+                    if revision == self.inventory_revision:
+                        self.inventory_state = ("Sync blocked" if failed else
+                                                "Restoring inventory" if changed else "In sync")
                     self.announced_deliveries.difference_update(totals)
                     if restored and self.on_restore:
                         self.on_restore(restored)
@@ -227,6 +274,12 @@ class GameWatcher:
         except (BridgeError, OSError, asyncio.TimeoutError) as error:
             if self.process is not None and self.audit:
                 self.audit(f"trace={trace} disconnected error={error or type(error).__name__}")
+            self.bridge_connected = connected and isinstance(error, BridgeError)
+            if not self.bridge_connected:
+                self.bridge_writable = self.bridge_build = None
+            self.bridge_error = str(error) or type(error).__name__
+            self.game_version = "Unsupported" if self.bridge_error.startswith("Unsupported game build.") else None
+            self.inventory_state = "Waiting for game"
             self.process = None
             self.reset_inventory_tracking()
             self.last_inventory = None
