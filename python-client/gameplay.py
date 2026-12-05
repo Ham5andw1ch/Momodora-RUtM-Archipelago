@@ -31,14 +31,16 @@ class Snapshot:
     sources: frozenset[int]
     spider: float
     room_sources: frozenset[int]
+    player_form: float | None = None
 
     @classmethod
     def parse(cls, payload):
-        room, saves, deaths, health, cutscene, talking, live, saved, sources, spider, room_sources = payload.split("|")
+        room, saves, deaths, health, cutscene, talking, live, saved, sources, spider, room_sources, *form = payload.split("|")
         return cls(int(room), float(saves), float(deaths), float(health), float(cutscene),
                    talking == "True", float(live), float(saved),
                    frozenset(int(source) for source in sources.split(",") if source), float(spider),
-                   frozenset(int(source) for source in room_sources.split(",") if source))
+                   frozenset(int(source) for source in room_sources.split(",") if source),
+                   float(form[0]) if form else None)
 
 
 class Gameplay:
@@ -55,6 +57,7 @@ class Gameplay:
         self.suppress_death = False
         self.final_boss_seen = False
         self.goal_sent = False
+        self.meow_sent = False
         self.last_error = None
         self.shop_room = None
         self.shop_stock = {}
@@ -75,6 +78,7 @@ class Gameplay:
         self.suppress_death = False
         self.final_boss_seen = False
         self.goal_sent = False
+        self.meow_sent = False
 
     async def run(self):
         while True:
@@ -123,10 +127,22 @@ class Gameplay:
                 await self.bellflower(game, sample)
                 if self.shop_stock and not sample.conversation:
                     await self.release_stock(game)
+            await self.transformation(sample)
             await self.deaths(game, sample)
             await self.goal(sample)
             self.previous = sample
         await self.send_pending()
+
+    async def transformation(self, sample):
+        prior = self.previous
+        if (self.meow_sent or prior is None or prior.player_form is None or
+                sample.player_form is None or prior.player_form == sample.player_form or
+                sample.deaths != prior.deaths or sample.saves < prior.saves):
+            return
+        message = "Meow :3"
+        await self.ctx.send_msgs([{"cmd": "Say", "text": message}])
+        self.meow_sent = True
+        self.ctx.show_toast(message)
 
     # Convert observed game events into acknowledged Archipelago checks.
     def queue_check(self, source):

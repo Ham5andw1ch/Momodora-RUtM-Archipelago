@@ -43,6 +43,15 @@ conversation. The bridge checks the stock, room, and inventory capacity before
 appending the tokens together. `shop-clear TOKEN[,TOKEN...]` removes these
 tokens when the dialogue closes or stock is released.
 
+Inventory edits keep the GameMaker item ID and remaining-use lists aligned. The
+1.07 item grid supplies the initial uses for each entry. A maximum of `-1`
+means unlimited uses. Reconciliation restores that value in the inventory and
+in any active equipment slot holding an earned unlimited-use item. This also
+repairs items delivered by older bridges. Both lists must have enough capacity
+already allocated by the game for an inventory edit.
+
+The gameplay snapshot ends with the player form read from the loaded 1.07 save state.
+
 ## Source map
 
 | File | Responsibility |

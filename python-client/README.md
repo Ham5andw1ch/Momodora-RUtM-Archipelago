@@ -46,6 +46,8 @@ The final boss is handled through the room's goal setting. Checks already
 acknowledged by the server do not send twice, and the inventory diff removes
 excess vanilla rewards.
 
+The first observed player-form change sends **Meow :3** to Archipelago chat once per connected world during the client session. It also displays the message in-game when toasts are enabled.
+
 Shops temporarily use purchase tokens to distinguish the stock slots. Checked
 locations appear sold out, including when the same location is stocked by
 more than one merchant. Sold-out placeholders are inserted during shop

@@ -98,18 +98,26 @@ namespace Momodora.Memory
         }
 
         private const int EquipmentSlotCount = 5;
+        private const int ActiveSlotCount = 3;
+        private const double UnlimitedUses = -1;
 
-        private long EquipmentSlots()
+        private long InventoryUsesHeader() => Follow(0x23782DC, 0x1b0);
+
+        private long EquippedUsesSlots() => PlayerArray(0xc60, ActiveSlotCount);
+
+        private long EquipmentSlots() => PlayerArray(0x560, EquipmentSlotCount);
+
+        private long PlayerArray(int offset, int length)
         {
             var player = Follow(0x2371EA8, 0x4);
-            var equipment = player + 0x560;
+            var equipment = player + offset;
             const int arrayKind = 2;
             if (ReadInt32(equipment + 12) != arrayKind)
                 throw new InvalidOperationException("The game has not initialized its equipment array.");
 
             var array = ReadPointer(equipment);
             var dimension = ReadPointer(array + 4);
-            if (ReadInt32(dimension) != EquipmentSlotCount)
+            if (ReadInt32(dimension) != length)
                 throw new InvalidOperationException("Unexpected equipment slot count.");
             return ReadPointer(dimension + 4);
         }
@@ -165,7 +173,7 @@ namespace Momodora.Memory
             return $"{room}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{ReadDouble(player):R}|" +
                 $"{ReadDouble(baseState + 0xAC0):R}|{ReadDouble(baseState + 0x670) != 0}|" +
                 $"{ReadDouble(charges + 0x1c0):R}|{ReadDouble(state + 0x3f0):R}|" +
-                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}";
+                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}|{ReadDouble(state + 0x760):R}";
         }
 
         public string ObserveShopStock()
@@ -356,8 +364,9 @@ namespace Momodora.Memory
             }
             changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count),
                 BitConverter.GetBytes(count + missing.Length)));
+            var usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count), new double[missing.Length]);
             if (!InGame || !InConversation || InventoryOpen || Room != room || SaveState() != state ||
-                !MatchesShopStock(stock, room) || Follow(0x23782DC, 0x1ac) != header ||
+                !usesUnchanged() || !MatchesShopStock(stock, room) || Follow(0x23782DC, 0x1ac) != header ||
                 ReadPointer(header + 0xC) != start || ReadInt32(countAddress) != count ||
                 !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
                 !MatchesMemory(changes))
@@ -390,6 +399,7 @@ namespace Momodora.Memory
             var inventory = ReadInventory(start, count, InventoryCapacity(start));
             var changes = new List<MemoryChange>();
             var receipts = new HashSet<int>();
+            var retained = new List<int>();
             int kept = 0;
             for (int i = 0; i < count; i++)
             {
@@ -404,6 +414,7 @@ namespace Momodora.Memory
                     var address = start + kept * 16;
                     changes.Add(new MemoryChange(address, Read(address, 16), Read(start + i * 16, 16)));
                 }
+                retained.Add(i);
                 kept++;
             }
 
@@ -422,9 +433,11 @@ namespace Momodora.Memory
                 changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
             if (changes.Count == 0)
                 return new int[0];
+            var usesUnchanged = QueueInventoryUses(changes, inventory, retained, new double[0]);
 
             RequireWritableSave();
-            if (InventoryOpen || Room != room || SaveState() != state || Follow(0x23782DC, 0x1ac) != header ||
+            if (InventoryOpen || Room != room || SaveState() != state || !usesUnchanged() ||
+                Follow(0x23782DC, 0x1ac) != header ||
                 ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
                 !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
                 EquipmentSlots() != equippedAddress || !ReadEquipment(equippedAddress).SequenceEqual(equipped) ||
@@ -464,17 +477,19 @@ namespace Momodora.Memory
             var start = ReadPointer(header + 0xC);
             var count = ReadInt32(header + 4);
             var inventory = ReadInventory(start, count, InventoryCapacity(start));
+            Func<bool> usesUnchanged = () => true;
             if (beforeRuntime == 0 && inventory.Contains(4))
             {
                 if (inventory[count - 1] != 4)
                     return false;
+                usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count - 1), new double[0]);
                 changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(count - 1)));
             }
 
             RequireWritableSave();
             if (Room != 25 || SaveState() != state || ReadSource(0) != 1 ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
-                ReadInt32(header + 4) != count || !MatchesMemory(changes))
+                ReadInt32(header + 4) != count || !usesUnchanged() || !MatchesMemory(changes))
                 return false;
             ApplyChanges(changes, 4, null);
             return true;
@@ -538,6 +553,7 @@ namespace Momodora.Memory
                 }
             }
             var seen = new HashSet<int>();
+            var retained = new List<int>();
             int kept = 0;
             for (int i = 0; i < count; i++)
             {
@@ -557,6 +573,7 @@ namespace Momodora.Memory
                     var after = Read(start + i * 16, 16);
                     changes.Add(new MemoryChange(destination, before, after));
                 }
+                retained.Add(i);
                 kept++;
             }
 
@@ -588,14 +605,18 @@ namespace Momodora.Memory
             TrimCounter(changes, counters, "Crest Fragment count", state + 0x5f0,
                 inventory.Count(item => item >= 50 && item <= 53 && !managed.Contains((int)item)) +
                 seen.Count(id => id >= 50 && id <= 53));
+            Func<bool> usesUnchanged = () => true;
             if (kept != count)
+            {
+                usesUnchanged = QueueInventoryUses(changes, inventory, retained, new double[0]);
                 changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
+            }
 
             if (changes.Count == 0)
                 return "";
 
             RequireWritableSave();
-            if (InventoryOpen || Room != room || SaveState() != state || Follow(0x23782DC, 0x1ac) != header ||
+            if (InventoryOpen || Room != room || SaveState() != state || !usesUnchanged() || Follow(0x23782DC, 0x1ac) != header ||
                 ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
                 !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
                 EquipmentSlots() != equipmentAddress || !ReadEquipment(equipmentAddress).SequenceEqual(equipment) ||
@@ -659,14 +680,19 @@ namespace Momodora.Memory
             var equipment = ReadEquipment(equipmentAddress);
             bool addEntry = id != 54 && !inventory.Contains(id) && !equipment.Contains(id);
 
+            var grid = Follow(0x23782F4, 0x14, 0x0);
+            var initialUses = ItemMaxUses(grid, id);
+            bool unlimited = initialUses == UnlimitedUses;
+
             if (id == 4 || id == 14 || id == 17)
             {
                 int runtimeOffset = id == 4 ? 0x1c0 : id == 14 ? 0x580 : 0x6a0;
                 int saveOffset = id == 4 ? 0x3f0 : id == 14 ? 0x9d0 : 0x400;
-                var runtimeAddress = Follow(0x23782F4, 0x14, 0x0) + runtimeOffset;
+                var runtimeAddress = grid + runtimeOffset;
                 var savedAddress = state + saveOffset;
                 var target = Math.Max(ChargeCapacity(id, quantity),
                     Math.Max(ReadDouble(runtimeAddress), ReadDouble(savedAddress)));
+                initialUses = target;
                 QueueDouble(changes, runtimeAddress, target);
                 QueueDouble(changes, savedAddress, target);
             }
@@ -712,6 +738,21 @@ namespace Momodora.Memory
                 QueueDouble(changes, state + 0x5f0, Math.Min(4, fragments + (addEntry ? 1 : 0)));
             }
 
+            var equippedUses = 0L;
+            if (unlimited && equipment.Take(ActiveSlotCount).Contains(id))
+            {
+                equippedUses = EquippedUsesSlots();
+                for (int slot = 0; slot < ActiveSlotCount; slot++)
+                {
+                    if (equipment[slot] == id)
+                        QueueUsesValue(changes, equippedUses + slot * 16, UnlimitedUses);
+                }
+            }
+
+            Func<bool> usesUnchanged = () => true;
+            if (addEntry || unlimited)
+                usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count),
+                    addEntry ? new[] { initialUses } : new double[0]);
             if (addEntry)
             {
                 if (count == capacity)
@@ -733,8 +774,10 @@ namespace Momodora.Memory
                 string.Join(" ", changes.Select(change => change.Describe())));
 
             if (InConversation || InventoryOpen || !InGame || SaveState() != state || Room != room ||
+                !usesUnchanged() || (equippedUses != 0 && EquippedUsesSlots() != equippedUses) ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
                 ReadInt32(countAddress) != count ||
+                !ReadInventory(start, count, capacity).SequenceEqual(inventory) ||
                 EquipmentSlots() != equipmentAddress || !ReadEquipment(equipmentAddress).SequenceEqual(equipment) ||
                 !MatchesMemory(changes))
                 throw new InvalidOperationException("The game changed while preparing the inventory update. Try again.");
@@ -742,6 +785,65 @@ namespace Momodora.Memory
             ApplyChanges(changes, id, audit);
             audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (addEntry ? 1 : 0)}");
             return true;
+        }
+
+        // Native inventory additions append a use count at the same index as the item ID.
+        private Func<bool> QueueInventoryUses(List<MemoryChange> changes, double[] inventory,
+            IEnumerable<int> retained, double[] appendedUses)
+        {
+            var header = InventoryUsesHeader();
+            var start = ReadPointer(header + 0xc);
+            var count = ReadInt32(header + 4);
+            var capacity = InventoryCapacity(start);
+            if (count < 0 || count > capacity)
+                throw new InvalidOperationException("Unexpected inventory uses list size.");
+
+            var grid = Follow(0x23782F4, 0x14, 0x0);
+            var priorUses = count == 0 ? new byte[0] : Read(start, count * 16);
+            var values = new List<double>();
+            foreach (int index in retained)
+            {
+                var maximum = ItemMaxUses(grid, (int)inventory[index]);
+                if (maximum == UnlimitedUses || index >= count ||
+                    BitConverter.ToInt32(priorUses, index * 16 + 12) != 0)
+                {
+                    values.Add(maximum);
+                    continue;
+                }
+
+                var current = BitConverter.ToDouble(priorUses, index * 16);
+                values.Add(current == UnlimitedUses ? maximum : current);
+            }
+            values.AddRange(appendedUses);
+            if (values.Count > capacity)
+                throw new InvalidOperationException("The game has no allocated inventory uses slot for this item.");
+            for (int index = 0; index < values.Count; index++)
+                QueueUsesValue(changes, start + index * 16, values[index]);
+
+            if (values.Count != count)
+                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(values.Count)));
+
+            return () => InventoryUsesHeader() == header && ReadPointer(header + 0xc) == start &&
+                ReadInt32(header + 4) == count && Follow(0x23782F4, 0x14, 0x0) == grid &&
+                (count == 0 || Read(start, count * 16).SequenceEqual(priorUses));
+        }
+
+        private double ItemMaxUses(long grid, int id)
+        {
+            if (!ItemIds.Contains(id))
+                return 0;
+            var cell = Read(grid + id * 0x60 + 0x40, 16);
+            return BitConverter.ToInt32(cell, 12) == 0 ? BitConverter.ToDouble(cell, 0) : 0;
+        }
+
+        private void QueueUsesValue(List<MemoryChange> changes, long address, double value)
+        {
+            var before = Read(address, 16);
+            if (BitConverter.ToInt32(before, 12) == 0 && BitConverter.ToDouble(before, 0) == value)
+                return;
+            var after = new byte[16];
+            Buffer.BlockCopy(BitConverter.GetBytes(value), 0, after, 0, sizeof(double));
+            changes.Add(new MemoryChange(address, before, after));
         }
 
         private bool MatchesMemory(List<MemoryChange> changes) =>

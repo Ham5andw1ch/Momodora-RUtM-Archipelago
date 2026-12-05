@@ -78,6 +78,7 @@ flowchart LR
 
 - Room item history enters through `MomodoraContext.on_package`; `history_ready` prevents reconciliation against a partial history.
 - `MomodoraContext.earned_items` turns server item IDs into local IDs. `GameWatcher.poll` computes desired quantities, trims managed excess, and restores missing items through the bridge.
+- The first observed player-form change in a world scope emits an Archipelago `Say` packet and uses the standard in-game toast path. The bridge supplies the form in the gameplay snapshot.
 - Gameplay observations are encoded by `GameMemory.ObserveGameplay`, decoded by `Snapshot.parse`, and compared with the previous snapshot before checks or other actions are sent.
 - Location offsets and pool ownership are versioned data: compare [memory-helper/Sources107.cs](../memory-helper/Sources107.cs) with the APWorld locations/items when changing coverage.
 

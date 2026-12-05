@@ -4,7 +4,7 @@
 
 - **Support older game builds.** The bridge and loader currently accept only the Momodora 1.07 executable image. Add validated offset tables and version dispatch for 1.05/1.06 if those versions are required. [`GameMemory.cs:25-43`](memory-helper/GameMemory.cs#L25)
 
-- **Complete room-specific gameplay safeguards.** The upstream mod has special logic for locked-door states, the green-leaf room, Lubella's cat-form escape, and the transformation message. The Python implementation currently covers generic source checks, Bellflower, shops, DeathLink, fast-kill, and victory handling, but not all of those specialized behaviors. [`gameplay.py:130-136`](python-client/gameplay.py#L130) [`Randomizer.cs:596-688`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L596) [`Randomizer.cs:1141-1152`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L1141)
+- **Complete room-specific gameplay safeguards.** The upstream mod has special logic for locked-door states, the green-leaf room, and Lubella's cat-form escape. The Python implementation currently covers generic source checks, Bellflower, shops, DeathLink, fast-kill, and victory handling, but not all of those specialized behaviors. [`gameplay.py:130-136`](python-client/gameplay.py#L130) [`Randomizer.cs:596-688`](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L596)
 
 - **Finish shop parity.** Verify a sold-out entry at a second merchant that shares the same location. Retest that sold-out tokens are absent from the equipment menu before and after the shop dialogue while staying in the merchant's room. The upstream Pocket Incensory ban and exact native item presentation remain open. Keep the game's prices. [Shop watcher](python-client/gameplay.py#L189) [Upstream shop handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L739)
 
@@ -27,7 +27,7 @@ Verify sold-out stock across two merchants that share a location during the next
 ## Live gameplay findings
 
 - The Karst Crest gate opened after all four Archipelago crest fragments arrived.
-- A delivered Cat Sphere could be equipped, but displayed undefined uses and could not transform the player. The bridge adds the entry without initializing its charges, and the upstream mod does not document a charge address. Compare against a native Cat Sphere acquisition in 1.07 before adding charge writes.
+- A delivered Cat Sphere displayed undefined uses and could not transform the player. The bridge now mirrors the native 1.07 inventory uses list and restores the unlimited-use value for affected items, including those already equipped. Verify repeated Cat Sphere transformations and save reload in a live room.
 - The Karst City shop's sold-out placeholders appeared as Archipelago Items in the equipment menu. Live inventory logs confirmed that all three disappeared in the adjacent room and were recreated on re-entry. Cleanup passed for that transition. The client now inserts sold-out placeholders only during shop dialogue and clears them once it closes. The equipment-menu retest is pending.
 
 ## Disposable AP test server
