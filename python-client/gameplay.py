@@ -4,6 +4,8 @@ from base64 import b64encode
 from dataclasses import dataclass
 from time import monotonic
 
+from BaseClasses import ItemClassification
+
 from .game import BridgeError, open_game
 from .Locations import get_all_locations
 
@@ -15,6 +17,11 @@ LOCATION_NAMES = {location.code: name for name, location in get_all_locations().
 SHOP_TOKENS = (19, 20, 29, 30)
 SHOP_TITLE_BYTES = 47
 SHOP_DESCRIPTION_BYTES = 239
+SHOP_CLASSIFICATIONS = (
+    (ItemClassification.progression, "Progression"),
+    (ItemClassification.useful, "Useful"),
+    (ItemClassification.trap, "Trap"),
+)
 
 
 # The compact bridge payload is the input contract for gameplay decisions.
@@ -190,8 +197,13 @@ class Gameplay:
         title = "Archipelago Item"
         description = "Use /shop in Archipelago."
         if placement is not None:
+            classification = next(
+                (label for flag, label in SHOP_CLASSIFICATIONS if placement.flags & flag),
+                "Filler",
+            )
             item_name = ctx.item_names.lookup_in_slot(placement.item, placement.player)
-            description = item_name or title
+            description = f"Purchase: ({classification}) {item_name or title}"
+            title = f"({classification[0]}) {title}"
             if placement.player != ctx.slot:
                 recipient = ctx.player_names.get(placement.player, f"Player {placement.player}")
                 description = f"{description} for {recipient}"

@@ -29,8 +29,11 @@ Inventory writes wait until the server's item history is known and a loaded save
 
 Gameplay resolves each scouted shop item against the receiving slot's item
 catalog. It sends a bounded UTF-8 title and description in one Base64
-argument. The title is kept short, and the description shows the item name
-plus the recipient for remote placements. The watcher
+argument. Once a placement is scouted, the title starts with a one-letter
+classification in parentheses using Archipelago's item flag priority
+(progression, useful, trap, then filler). The second page starts with
+`Purchase:` and the full classification in parentheses, followed by the item name and the recipient
+for remote placements. The watcher
 refreshes labels after late scout data arrives
 with the dialogue closed. While the token is installed, the watcher also
 reapplies its label pointers if the game resets them, including during the

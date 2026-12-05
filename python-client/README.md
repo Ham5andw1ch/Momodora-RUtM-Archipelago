@@ -53,9 +53,11 @@ locations appear sold out, including when the same location is stocked by
 more than one merchant. Sold-out placeholders are inserted during shop
 dialogue and cleared when it closes. Close the shop dialogue after buying
 so the client can report the purchase.
-Randomized stock shows **Archipelago Item** in the shop list. The second
-page shows the scouted item name and includes the recipient for items
-sent to another slot. If scouting finishes while the dialogue
+Randomized stock uses **(P)**, **(U)**, **(T)**, or **(F)** at the start of the
+shop title, for example **(P) Archipelago Item**. The second page shows a
+purchase prompt such as **Purchase: (Useful) Necklace of Sacrifice for
+TestHarness**. The recipient is shown for items sent to another slot.
+If scouting finishes while the dialogue
 is open, close and reopen it to refresh the text. Use `/shop` or `/shops` to see
 the full names and recipients. Rebuild and update both the APWorld and the
 memory bridge to use in-game shop names. Native pickup text can still differ
