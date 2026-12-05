@@ -1,8 +1,8 @@
 LIBRARY d3dx9_43
 EXPORTS
     D3DXCompileShader=MomodoraD3DXOriginal.D3DXCompileShader
-    D3DXCreateTextureFromFileInMemoryEx=MomodoraD3DXOriginal.D3DXCreateTextureFromFileInMemoryEx
-    D3DXCreateTextureFromFileW=MomodoraD3DXOriginal.D3DXCreateTextureFromFileW
+    D3DXCreateTextureFromFileInMemoryEx=OverlayTextureFromMemory@60
+    D3DXCreateTextureFromFileW=OverlayTextureFromFileW@12
     D3DXGetImageInfoFromFileInMemory=MomodoraD3DXOriginal.D3DXGetImageInfoFromFileInMemory
     D3DXGetPixelShaderProfile=MomodoraD3DXOriginal.D3DXGetPixelShaderProfile
     D3DXGetVertexShaderProfile=MomodoraD3DXOriginal.D3DXGetVertexShaderProfile

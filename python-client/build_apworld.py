@@ -33,7 +33,7 @@ def main():
                 else:
                     archive.write(source, "momo4/" + source.relative_to(world).as_posix())
 
-        for name in ("archipelago_client.py", "game.py", "gameplay.py"):
+        for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py"):
             archive.write(client / name, "momo4/" + name)
         for name in ("Momodora.Memory.dll", "Momodora.MemoryHost.exe"):
             archive.write(memory / name, "momo4/" + name)

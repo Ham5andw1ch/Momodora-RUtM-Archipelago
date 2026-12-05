@@ -64,3 +64,19 @@ The client records changes it observes in the live inventory, room, save counter
 and save state address, plus the sync state and earned item totals. The bridge
 records planned memory changes, completed writes, and rollbacks. Match the
 `trace=` value across both files. Observations are sampled about once a second.
+
+## In-game item toasts
+
+The startup DLL builds Dear ImGui's Direct3D 9 backend using a pinned source
+archive and renders notifications at the top of the game window. When upgrading,
+copy the rebuilt `d3dx9_43.dll` to the game directory and restart the game and
+Archipelago Launcher. Keep the original graphics DLL under its existing backup
+name.
+
+Momodora Client shows newly received items and server-acknowledged checks.
+Connecting to a room with existing history does not replay old toasts. Up to
+four messages stack and fade out after about three and a half seconds.
+
+Use `/toast test` to check the overlay without a room, or `/toast off` and
+`/toast on` to control item toasts. The client sends notifications only to
+the game's loopback endpoint at `127.0.0.1:43808`.

@@ -216,6 +216,8 @@ class Gameplay:
         if acknowledged:
             self.pending_checks.difference_update(acknowledged)
             self.report(f"Archipelago acknowledged {len(acknowledged)} location check(s).")
+            for location in sorted(acknowledged):
+                ctx.toast_location(location)
         now = monotonic()
         if self.pending_checks and now >= self.next_send:
             await ctx.send_msgs([{"cmd": "LocationChecks", "locations": sorted(self.pending_checks)}])

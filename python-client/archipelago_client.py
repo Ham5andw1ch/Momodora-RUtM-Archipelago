@@ -8,6 +8,7 @@ from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser,
 from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import Gameplay
 from .Items import get_all_items
+from .toasts import send_toast
 
 logger = logging.getLogger("Client")
 
@@ -39,6 +40,17 @@ class MomodoraCommands(ClientCommandProcessor):
                 self.output("Inventory synchronization is on.")
             asyncio.create_task(self.ctx.configure_gameplay())
         self.output(f"Gameplay synchronization is {'on' if self.ctx.gameplay_enabled else 'off'}.")
+
+    def _cmd_toast(self, mode="test"):
+        """Show a test toast, or use /toast on or /toast off."""
+        if mode in ("on", "off"):
+            self.ctx.toasts_enabled = mode == "on"
+            self.output(f"Item toasts are {'on' if self.ctx.toasts_enabled else 'off'}.")
+        elif mode == "test":
+            self.ctx.show_toast("Momodora Archipelago toast test", force=True)
+            self.output("Sent a test toast to Momodora.")
+        else:
+            self.output("Usage: /toast test, /toast on, or /toast off")
 
     def _cmd_shop(self):
         """Alias for /shops."""
@@ -79,7 +91,39 @@ class MomodoraContext(CommonContext):
         self.history_probe = None
         self.world_settings = {}
         self.gameplay_enabled = False
+        self.toasts_enabled = True
         self.gameplay = Gameplay(self, logger.info)
+
+    def show_toast(self, message, *, force=False):
+        if self.toasts_enabled or force:
+            try:
+                send_toast(message)
+            except OSError as error:
+                logger.warning("Could not deliver the Momodora toast: %s", error)
+
+    def toast_location(self, location):
+        placement = self.locations_info.get(location)
+        if placement:
+            name = self.item_names.lookup_in_slot(placement.item, placement.player)
+            if self.slot_concerns_self(placement.player):
+                self.show_toast(f"Found {name}")
+            else:
+                recipient = self.player_names.get(placement.player, str(placement.player))
+                self.show_toast(f"Sent {name} to {recipient}")
+        else:
+            name = self.location_names.lookup_in_slot(location, self.slot)
+            self.show_toast(f"Checked {name}")
+
+    def toast_received(self, first):
+        new_items = [entry for entry in self.items_received[first:]
+                     if entry.player != self.slot and entry.item - self.base_offset != 55]
+        if len(new_items) > 4:
+            self.show_toast(f"Received {len(new_items)} Archipelago items")
+            return
+        for entry in new_items:
+            name = item_name(entry.item - self.base_offset)
+            sender = self.player_names.get(entry.player, "Archipelago" if entry.player == 0 else str(entry.player))
+            self.show_toast(f"Received {name} from {sender}")
 
     async def configure_gameplay(self):
         await self.update_death_link(self.gameplay_enabled and bool(self.world_settings.get("deathlink")))
@@ -134,8 +178,11 @@ class MomodoraContext(CommonContext):
         elif cmd == "ReceivedItems":
             index = args["index"]
             if index == 0 or (self.history_ready and index == self.history_length):
+                live = self.history_ready and index == self.history_length
                 self.history_ready = True
                 self.history_length = index + len(args["items"])
+                if live and self.base_offset is not None:
+                    self.toast_received(index)
             else:
                 self.history_ready = False
                 self.history_probe = None
