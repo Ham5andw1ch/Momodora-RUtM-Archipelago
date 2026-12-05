@@ -179,102 +179,190 @@ namespace Momodora.Memory
 
         // Shop stock temporarily uses item tokens so purchases can be detected safely.
         private static readonly int[] ShopTokens = { 19, 20, 29, 30 };
+        private const int ShopTitleSize = 64;
+        private const int ShopDescriptionSize = 256;
+        private const int ShopLabelSize = ShopTitleSize + ShopDescriptionSize;
+        private const int ShopStringHeaderSize = 16;
         private static int shopLabelProcess;
-        private static long shopLabels;
+        private static readonly Dictionary<string, long> ShopLabelBuffers = new Dictionary<string, long>();
 
-        private long ShopLabels()
+        private long ShopLabels(byte[] title, byte[] description)
         {
-            if (shopLabelProcess == ProcessId && shopLabels != 0)
-                return shopLabels;
+            if (shopLabelProcess != ProcessId)
+            {
+                ShopLabelBuffers.Clear();
+                shopLabelProcess = ProcessId;
+            }
 
-            var allocation = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)128, 0x3000, 0x04);
+            // Published strings are immutable because the renderer may hold references to them.
+            var key = Convert.ToBase64String(title) + ":" + Convert.ToBase64String(description);
+            if (ShopLabelBuffers.TryGetValue(key, out var address))
+                return address;
+
+            var allocation = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)ShopLabelSize, 0x3000, 0x04);
             if (allocation == IntPtr.Zero)
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not allocate shop labels.");
-
+            address = allocation.ToInt64();
             try
             {
-                var address = allocation.ToInt64();
-                var data = new byte[128];
-                WriteShopString(data, address, 0, "Archipelago Item");
-                WriteShopString(data, address, 64, "Use /shop in Archipelago.");
+                var data = new byte[ShopLabelSize];
+                WriteShopString(data, address, 0, title);
+                WriteShopString(data, address, ShopTitleSize, description);
                 Write(address, data);
-                shopLabelProcess = ProcessId;
-                shopLabels = address;
-                return address;
             }
             catch
             {
                 VirtualFreeEx(handle, allocation, UIntPtr.Zero, 0x8000);
                 throw;
             }
+
+            ShopLabelBuffers.Add(key, address);
+            return address;
         }
 
-        private static void WriteShopString(byte[] buffer, long address, int offset, string text)
+        private static void WriteShopString(byte[] buffer, long address, int offset, byte[] bytes)
         {
             // GameMaker's 32-bit string reference stores a data pointer, reference count,
-            // and byte length. These two records are rooted for the game process lifetime.
-            var bytes = System.Text.Encoding.ASCII.GetBytes(text);
-            Buffer.BlockCopy(BitConverter.GetBytes(checked((uint)(address + offset + 16))), 0, buffer, offset, 4);
+            // and byte length. Each token's records are rooted for the game process lifetime.
+            Buffer.BlockCopy(BitConverter.GetBytes(checked((uint)(address + offset + ShopStringHeaderSize))),
+                0, buffer, offset, 4);
             Buffer.BlockCopy(BitConverter.GetBytes(0x10000000), 0, buffer, offset + 4, 4);
             Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, buffer, offset + 8, 4);
-            Buffer.BlockCopy(bytes, 0, buffer, offset + 16, bytes.Length);
+            Buffer.BlockCopy(bytes, 0, buffer, offset + ShopStringHeaderSize, bytes.Length);
         }
 
-        private void QueueShopLabels(List<MemoryChange> changes, int token)
+        private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;
+
+        private void QueueShopLabels(List<MemoryChange> changes, long itemInfo, byte[] payload)
         {
-            var itemInfo = Follow(0x23782F4, 0x14, 0) + token * 0x60;
+            var separator = Array.IndexOf(payload, (byte)0);
+            var title = separator < 0
+                ? System.Text.Encoding.ASCII.GetBytes("Archipelago Item")
+                : payload.Take(separator).ToArray();
+            var description = separator < 0 ? payload : payload.Skip(separator + 1).ToArray();
+            if (title.Length == 0 || title.Length >= ShopTitleSize - ShopStringHeaderSize ||
+                description.Length >= ShopDescriptionSize - ShopStringHeaderSize || description.Contains((byte)0))
+                throw new ArgumentException("Invalid shop label.");
+
             const int stringKind = 1;
             if (ReadInt32(itemInfo + 0x10 + 12) != stringKind ||
                 ReadInt32(itemInfo + 0x20 + 12) != stringKind)
                 throw new InvalidOperationException("Shop item text has an unexpected format.");
 
-            var labels = ShopLabels();
-            changes.Add(new MemoryChange(itemInfo + 0x10, Read(itemInfo + 0x10, 4),
-                BitConverter.GetBytes(checked((uint)labels))));
-            changes.Add(new MemoryChange(itemInfo + 0x20, Read(itemInfo + 0x20, 4),
-                BitConverter.GetBytes(checked((uint)(labels + 64)))));
+            var labels = ShopLabels(title, description);
+            QueueShopLabelPointer(changes, itemInfo + 0x10, labels);
+            QueueShopLabelPointer(changes, itemInfo + 0x20, labels + ShopTitleSize);
         }
 
-        public bool SetShopStock(int source, double expected, double replacement)
+        private void QueueShopLabelPointer(List<MemoryChange> changes, long address, long label)
+        {
+            var previous = Read(address, 4);
+            var replacement = checked((uint)label);
+            if (BitConverter.ToUInt32(previous, 0) != replacement)
+                changes.Add(new MemoryChange(address, previous, BitConverter.GetBytes(replacement)));
+        }
+
+        public bool RefreshShopLabels(int source, int token, byte[] description)
+        {
+            if (!writable)
+                throw new InvalidOperationException("Start the memory bridge with --write.");
+            RequireLoadedSave();
+            if (source < 8 || source > 18 || !ShopTokens.Contains(token))
+                throw new ArgumentOutOfRangeException(nameof(source));
+
+            var room = Room;
+            if (!Sources107.IsInRoom(source, room) || ReadSource(source) != token)
+                return false;
+
+            var changes = new List<MemoryChange>();
+            var itemInfo = ShopItemInfo(token);
+            QueueShopLabels(changes, itemInfo, description);
+            if (changes.Count == 0)
+                return true;
+            // The game can rebuild its item text after stock was installed. Repair only
+            // text pointers to fully initialized strings, even while the shop is drawing.
+            if (!InGame || Room != room || ReadSource(source) != token ||
+                ShopItemInfo(token) != itemInfo || !MatchesMemory(changes))
+                return false;
+            ApplyChanges(changes, token, null);
+            return true;
+        }
+
+        public bool SetShopStock(int source, double expected, double replacement,
+            byte[] description = null, bool soldOut = false)
         {
             RequireWritableSave();
             if (source < 8 || source > 18)
                 throw new ArgumentOutOfRangeException(nameof(source));
             if (InventoryOpen)
                 return false;
-            // Installing a token is valid only in its own shop. Restoring an
-            // original value after exit is safe only if the expected token matches.
             bool installing = ShopTokens.Contains((int)replacement);
-            if (!installing && !ShopTokens.Contains((int)expected))
+            if (!installing && (!ShopTokens.Contains((int)expected) || soldOut))
                 throw new ArgumentException("Expected a shop token when restoring stock.");
-            if (installing && !Sources107.IsInRoom(source, Room))
+
+            var room = Room;
+            var state = SaveState();
+            if (installing && !Sources107.IsInRoom(source, room))
                 return false;
             var address = Sources107.Address(this, source);
             if (ReadDouble(address) != expected)
-                return false;
-            if (!installing)
-            {
-                Write(address, BitConverter.GetBytes(replacement));
-                return true;
-            }
+                return !installing; // The old shop token has already been replaced.
 
             var changes = new List<MemoryChange>();
-            QueueShopLabels(changes, (int)replacement);
+            Func<bool> inventoryMatches = null;
+            if (installing)
+            {
+                QueueShopLabels(changes, ShopItemInfo((int)replacement),
+                    description ?? System.Text.Encoding.ASCII.GetBytes("Use /shop in Archipelago."));
+                if (soldOut && !QueueShopPlaceholder(changes, (int)replacement, out inventoryMatches))
+                    return false;
+            }
             changes.Add(new MemoryChange(address, BitConverter.GetBytes(expected), BitConverter.GetBytes(replacement)));
             RequireWritableSave();
-            if (InventoryOpen || !Sources107.IsInRoom(source, Room) || !MatchesMemory(changes))
+            if (InventoryOpen || Room != room || SaveState() != state ||
+                Sources107.Address(this, source) != address ||
+                (inventoryMatches != null && !inventoryMatches()) || !MatchesMemory(changes))
                 return false;
             ApplyChanges(changes, (int)replacement, null);
             return true;
         }
 
-        public int[] TakeShopReceipts(int[] tokens)
+        private bool QueueShopPlaceholder(List<MemoryChange> changes, int token, out Func<bool> inventoryMatches)
+        {
+            var header = Follow(0x23782DC, 0x1ac);
+            var pointerAddress = header + 0xC;
+            var start = ReadPointer(pointerAddress);
+            var countAddress = header + 4;
+            var count = ReadInt32(countAddress);
+            var capacity = InventoryCapacity(start);
+            var inventory = ReadInventory(start, count, capacity);
+            inventoryMatches = () => Follow(0x23782DC, 0x1ac) == header &&
+                ReadPointer(pointerAddress) == start && ReadInt32(countAddress) == count &&
+                ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory);
+            if (inventory.Contains(token))
+                return true;
+            if (count == capacity)
+                return false;
+
+            var slot = start + count * 16;
+            var entry = new byte[16];
+            Buffer.BlockCopy(BitConverter.GetBytes((double)token), 0, entry, 0, sizeof(double));
+            changes.Add(new MemoryChange(slot, Read(slot, 16), entry));
+            changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
+            return true;
+        }
+
+        public int[] TakeShopReceipts(int[] tokens, bool requireClosedInventory = false)
         {
             RequireWritableSave();
             if (tokens.Any(token => !ShopTokens.Contains(token)))
                 throw new ArgumentOutOfRangeException(nameof(tokens));
             if (InventoryOpen)
+            {
+                if (requireClosedInventory)
+                    throw new InvalidOperationException("Close the inventory before releasing shop tokens.");
                 return new int[0];
+            }
 
             var state = SaveState();
             var room = Room;

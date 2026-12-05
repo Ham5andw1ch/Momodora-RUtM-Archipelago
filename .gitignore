@@ -8,3 +8,5 @@ memory-helper/d3dx9_43.dll
 
 python-client/test-room/AP_*.zip
 memory-helper/.build/
+
+/AGENTS.local.md

@@ -164,13 +164,18 @@ internal static class MemoryHost
         }
 
         var fields = request.Split(' ');
-        if (fields.Length == 4 && fields[0] == "shop-set" && int.TryParse(fields[1], out var source) &&
+        if ((fields.Length == 4 || fields.Length == 5 || (fields.Length == 6 && fields[5] == "sold")) && fields[0] == "shop-set" && int.TryParse(fields[1], out var source) &&
             double.TryParse(fields[2], out var expected) && double.TryParse(fields[3], out var replacement))
-            return game.SetShopStock(source, expected, replacement).ToString();
+            return game.SetShopStock(source, expected, replacement,
+                fields.Length >= 5 ? Convert.FromBase64String(fields[4]) : null, fields.Length == 6).ToString();
 
-        if (fields.Length == 2 && fields[0] == "shop-receipts")
+        if (fields.Length == 4 && fields[0] == "shop-label" && int.TryParse(fields[1], out var labelSource) &&
+            int.TryParse(fields[2], out var labelToken))
+            return game.RefreshShopLabels(labelSource, labelToken, Convert.FromBase64String(fields[3])).ToString();
+
+        if (fields.Length == 2 && (fields[0] == "shop-receipts" || fields[0] == "shop-clear"))
         {
-            var receipts = game.TakeShopReceipts(fields[1].Split(',').Select(int.Parse).ToArray());
+            var receipts = game.TakeShopReceipts(fields[1].Split(',').Select(int.Parse).ToArray(), fields[0] == "shop-clear");
             if (receipts.Length != 0)
                 audit($"shop receipts={string.Join(",", receipts)}");
             return string.Join(",", receipts);

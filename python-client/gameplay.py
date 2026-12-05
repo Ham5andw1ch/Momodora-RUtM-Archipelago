@@ -1,5 +1,6 @@
 """Game-to-room events for the Momodora 1.07 bridge."""
 import asyncio
+from base64 import b64encode
 from dataclasses import dataclass
 from time import monotonic
 
@@ -12,6 +13,8 @@ FINAL_BOSS_LOCATION = 83
 FIRST_BELLFLOWER = 0
 LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
 SHOP_TOKENS = (19, 20, 29, 30)
+SHOP_TITLE_BYTES = 47
+SHOP_DESCRIPTION_BYTES = 239
 
 
 # The compact bridge payload is the input contract for gameplay decisions.
@@ -55,9 +58,13 @@ class Gameplay:
         self.last_error = None
         self.shop_room = None
         self.shop_stock = {}
+        self.shop_ready = False
+        self.shop_needs_reset = False
 
     def reset_world(self, scope):
         self.scope = scope
+        self.shop_room = None
+        self.shop_ready = False
         self.previous = None
         self.pickup = None
         self.pending_checks.clear()
@@ -102,8 +109,9 @@ class Gameplay:
                 self.previous = None
                 self.pickup = None
                 self.suppress_death = False
-                self.shop_stock.clear()
-                self.shop_room = None
+                # The game's stock can survive the title screen even if its text
+                # and inventory are rebuilt. Keep the original stock for cleanup.
+                self.shop_needs_reset = True
                 return
             sample = Snapshot.parse(await game.request("gameplay"))
             if ctx.sync_inventory:
@@ -138,45 +146,95 @@ class Gameplay:
     async def restore_shop(self):
         async with open_game() as game:
             if await game.request("in-game") != "True":
-                self.shop_stock.clear()
-                self.shop_room = None
+                self.shop_needs_reset = True
             elif await game.request("conversation") != "True":
                 await self.release_stock(game)
 
     async def release_stock(self, game):
-        for source, (original, token) in list(self.shop_stock.items()):
-            await game.request(f"shop-set {source} {token} {original}")
-            self.shop_stock.pop(source)
+        for source, (original, token, _, _) in self.shop_stock.items():
+            if await game.request(f"shop-set {source} {token} {original}") != "True":
+                return
+        if self.shop_stock:
+            tokens = ",".join(str(token) for _, token, _, _ in self.shop_stock.values())
+            await game.request("shop-clear " + tokens)
+        self.shop_stock.clear()
         self.shop_room = None
+        self.shop_ready = False
+        self.shop_needs_reset = False
+
+    def shop_sold_out(self, location):
+        return location in self.ctx.checked_locations or location in self.pending_checks
+
+    def shop_label(self, source):
+        ctx = self.ctx
+        placement = ctx.locations_info.get(ctx.base_offset + source)
+        title = "Archipelago Item"
+        description = "Use /shop in Archipelago."
+        if placement is not None:
+            item_name = ctx.item_names.lookup_in_slot(placement.item, placement.player)
+            description = item_name or title
+            if placement.player != ctx.slot:
+                recipient = ctx.player_names.get(placement.player, f"Player {placement.player}")
+                description = f"{description} for {recipient}"
+
+        def encode_line(line, limit):
+            text = " ".join(line.replace("\0", "").split())
+            return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore").encode("utf-8")
+
+        # Base64 keeps both lines in one ASCII bridge argument.
+        first_page = encode_line(title, SHOP_TITLE_BYTES)
+        second_page = encode_line(description, SHOP_DESCRIPTION_BYTES)
+        return b64encode(first_page + b"\0" + second_page).decode("ascii")
 
     async def shop_checks(self, game, sample):
+        if sample.room == self.shop_room:
+            for source, (_, token, description, _) in self.shop_stock.items():
+                if await game.request(f"shop-label {source} {token} {description}") != "True":
+                    self.shop_needs_reset = True
         if sample.conversation:
             return
 
-        if self.shop_stock:
-            entries = await game.request("shop-receipts " + ",".join(str(token) for _, token in self.shop_stock.values()))
-            receipts = {int(token) for token in entries.split(",") if token}
-            for source, (original, token) in list(self.shop_stock.items()):
-                if token in receipts:
-                    self.queue_check(source)
-                    await game.request(f"shop-set {source} {token} {original}")
-                    self.shop_stock.pop(source)
-            if sample.room != self.shop_room:
-                await self.release_stock(game)
+        active = {token: source for source, (_, token, _, sold) in self.shop_stock.items() if not sold}
+        if active and not self.shop_needs_reset:
+            entries = await game.request("shop-receipts " + ",".join(map(str, active)))
+            for receipt in filter(None, entries.split(",")):
+                self.queue_check(active[int(receipt)])
 
-        if sample.room == self.shop_room:
+        if self.shop_needs_reset or sample.room != self.shop_room:
+            await self.release_stock(game)
+            if self.shop_stock:
+                return
+            self.shop_room = sample.room
+
+        for source, (original, token, description, sold) in list(self.shop_stock.items()):
+            updated = self.shop_label(source)
+            sold_out = sold or self.shop_sold_out(self.ctx.base_offset + source)
+            if updated != description or sold_out != sold:
+                status = " sold" if sold_out else ""
+                if await game.request(f"shop-set {source} {token} {token} {updated}{status}") == "True":
+                    self.shop_stock[source] = (original, token, updated, sold_out)
+
+        if self.shop_ready:
             return
+
         stock = await game.request("shop-stock")
+        ready = True
         for entry, token in zip(filter(None, stock.split(",")), SHOP_TOKENS):
             source, original = entry.split(":")
             source = int(source)
             location = self.ctx.base_offset + source
-            if (location not in self.ctx.missing_locations or location in self.pending_checks
-                    or source in self.shop_stock):
+            sold_out = self.shop_sold_out(location)
+            if source in self.shop_stock or (location not in self.ctx.missing_locations and not sold_out):
                 continue
-            if await game.request(f"shop-set {source} {original} {token}") == "True":
-                self.shop_stock[source] = (original, token)
-        self.shop_room = sample.room
+            if float(original) in SHOP_TOKENS:
+                continue
+            description = self.shop_label(source)
+            status = " sold" if sold_out else ""
+            if await game.request(f"shop-set {source} {original} {token} {description}{status}") == "True":
+                self.shop_stock[source] = (original, token, description, sold_out)
+            else:
+                ready = False
+        self.shop_ready = ready
 
     async def bellflower(self, game, sample):
         ctx = self.ctx

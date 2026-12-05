@@ -27,6 +27,19 @@ flowchart TD
 
 Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling is enabled with `/gameplay on`; it uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
+Gameplay resolves each scouted shop item against the receiving slot's item
+catalog. It sends a bounded UTF-8 title and description in one Base64
+argument. The title is kept short, and the description shows the item name
+plus the recipient for remote placements. The watcher
+refreshes labels after late scout data arrives
+with the dialogue closed. While the token is installed, the watcher also
+reapplies its label pointers if the game resets them, including during the
+shop dialogue. Checked and pending shop locations use the matching token as a temporary inventory placeholder. The watcher excludes sold-out
+tokens from receipt detection and releases stock and tokens on shop room exit
+or gameplay shutdown. Through a return to the title screen, the watcher
+retains the original stock values so it can clear old tokens and reinstall
+the shop from room state once the save loads.
+
 ## Build and package flow
 
 ```mermaid

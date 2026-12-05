@@ -46,11 +46,17 @@ The final boss is handled through the room's goal setting. Checks already
 acknowledged by the server do not send twice, and the inventory diff removes
 excess vanilla rewards.
 
-Shops temporarily use purchase tokens to distinguish the stock slots.
+Shops temporarily use purchase tokens to distinguish the stock slots. Checked
+locations appear sold out, including when the same location is stocked by
+more than one merchant.
 Close the shop dialogue after buying so the client can report the purchase.
-Randomized shop slots show **Archipelago Item**. Use `/shop` or `/shops`
-to see the exact item names and recipients. Native pickup text can still
-differ from what Archipelago sends.
+Randomized stock shows **Archipelago Item** in the shop list. The second
+page shows the scouted item name and includes the recipient for items
+sent to another slot. If scouting finishes while the dialogue
+is open, close and reopen it to refresh the text. Use `/shop` or `/shops` to see
+the full names and recipients. Rebuild and update both the APWorld and the
+memory bridge to use in-game shop names. Native pickup text can still differ
+from what Archipelago sends.
 
 Gameplay sync also enables DeathLink, Fast Kill, and the spider merchant
 safeguard when applicable. Use a throwaway save for live coverage of each
