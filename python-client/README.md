@@ -117,11 +117,17 @@ the game's loopback endpoint at `127.0.0.1:43808`.
 Connect the **Archipelago Momodora Client** to your slot and select **Open Map**
 or type `/map`. The client opens a browser tab on loopback. The map uses the
 connected slot's check list, received items, and options without a tracker YAML.
-Select a region to see its checks or enable **Show missing only** to hide collected
-checks in the list. Newly confirmed checks flash on the map.
+Use the zoom controls to inspect rooms. Select a dot to read the check and its
+logic status, or select a check in the list to move the map to its pin. The
+region and **Show missing only** filters apply to both views. Newly confirmed
+checks flash on the map.
 
-The map is a region schematic. It marks remaining checks in or out of logic
-after slot inventory syncs. The movement-exploit marker currently covers the
+The browser loads Sassyvania’s full room map. To use it offline, save the
+[pinned map PNG](https://raw.githubusercontent.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/a194b709fd57d96e2209f8adee627f797e65d1ab/images/maps/map_full.png)
+as `momodora-map/map_full.png` under the Archipelago user data directory,
+alongside the `worlds` folder.
+
+The map marks remaining checks in or out of logic after slot inventory syncs. The movement-exploit marker currently covers the
 Bakman Patch Garden Key skip. With Hard Mode enabled, a check can be both in
 logic and dependent on that movement exploit. The tracker follows the slot's
 inventory even when the game is closed.

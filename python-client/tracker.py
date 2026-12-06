@@ -2,9 +2,11 @@
 import asyncio
 import pkgutil
 from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 
 from BaseClasses import CollectionState, MultiWorld
+from Utils import user_path
 
 from . import Momo4World
 from .Items import BASE_OFFSET
@@ -14,10 +16,15 @@ from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
 PLAYER = 1
 PARK = "Whiteleaf Memorial Park"
 GARDEN_SKIP = "Garden Key skip (Bakman Patch)"
+MAP_URL = (
+    "https://raw.githubusercontent.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/"
+    "a194b709fd57d96e2209f8adee627f797e65d1ab/images/maps/map_full.png"
+)
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/map.css": ("map.css", "text/css"),
     "/map.js": ("map.js", "text/javascript"),
+    "/rooms.json": ("rooms.json", "application/json"),
 }
 
 
@@ -42,8 +49,7 @@ class Reachability:
         self.world.create_regions()
         self.world.set_rules()
         self.regions = [
-            {"name": region.name,
-             "exits": [exit.name for exit in region.exits if exit.connected_region is not None]}
+            region.name
             for region in self.multiworld.get_regions(PLAYER) if region.name != "Menu"
         ]
         self.locations = {
@@ -138,6 +144,7 @@ class ProgressMap:
                 logic = "in" if code in in_logic else "out"
             checks.append({
                 "id": code,
+                "source": code - BASE_OFFSET if location else None,
                 "name": location.name if location else f"Location {code}",
                 "region": location.parent_region.name if location else "Unmapped checks",
                 "collected": collected,
@@ -162,6 +169,11 @@ class ProgressMap:
         }
         if request.path == "/state.json":
             return web.json_response(self.snapshot(), headers=headers)
+        if request.path == "/room-map.png":
+            local_image = Path(user_path("momodora-map", "map_full.png"))
+            if local_image.is_file():
+                return web.FileResponse(local_image, headers=headers)
+            raise web.HTTPFound(MAP_URL, headers={"Referrer-Policy": "no-referrer"})
         if request.path not in ASSETS:
             raise web.HTTPNotFound()
         name, content_type = ASSETS[request.path]

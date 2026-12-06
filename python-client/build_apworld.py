@@ -41,7 +41,7 @@ def main():
 
         for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py", "tracker.py"):
             archive.write(client / name, "momo4/" + name)
-        for name in ("index.html", "map.css", "map.js"):
+        for name in ("index.html", "map.css", "map.js", "rooms.json"):
             archive.write(client / "tracker_web" / name, "momo4/tracker_web/" + name)
         archive.write(project / "TRACKER-NOTICES.md", "momo4/TRACKER-NOTICES.md")
         archive.write(memory / host_name, "momo4/" + host_name)

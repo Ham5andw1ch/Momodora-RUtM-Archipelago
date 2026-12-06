@@ -122,6 +122,10 @@ Mode from slot data, and rebuilds the APWorld's region graph and rules. It
 evaluates those rules with a fresh Archipelago collection state built from
 received items after history sync. It evaluates the documented Garden Key skip
 as a separate route by changing only the park entrance rule, so the check's
-own item requirements still apply. The browser map uses a schematic of the
-same region graph. The APWorld archive bundles its static assets and
-[license notices](../TRACKER-NOTICES.md).
+own item requirements still apply. The browser joins the snapshot's AP source
+indices to [rooms.json](tracker_web/rooms.json). Each row gives the pixel position
+on the 4960 × 2480 map and the corresponding Momodora 1.07 room ID. Checks sharing
+a primary room are grouped around one anchor. The APWorld archive bundles the
+coordinate table, UI assets, and [license notices](../TRACKER-NOTICES.md).
+The map image comes from an optional local copy in the Archipelago user data
+directory or the credited upstream image URL.
