@@ -39,8 +39,11 @@ def main():
                 else:
                     archive.write(source, "momo4/" + source.relative_to(world).as_posix())
 
-        for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py"):
+        for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py", "tracker.py"):
             archive.write(client / name, "momo4/" + name)
+        for name in ("index.html", "map.css", "map.js"):
+            archive.write(client / "tracker_web" / name, "momo4/tracker_web/" + name)
+        archive.write(project / "TRACKER-NOTICES.md", "momo4/TRACKER-NOTICES.md")
         archive.write(memory / host_name, "momo4/" + host_name)
         archive.write(license_file, "momo4/LICENSE")
         archive.write(project / "VERSION", "momo4/VERSION")
@@ -57,6 +60,7 @@ def main():
         archive.write(memory / "d3dx9_43.dll", "d3dx9_43.dll")
         archive.write(client / "BETA_SETUP.md", "README.md")
         archive.write(memory / "LICENSE", "LICENSE")
+        archive.write(project / "TRACKER-NOTICES.md", "TRACKER-NOTICES.md")
         archive.write(memory / "DearImGui-LICENSE.txt", "DearImGui-LICENSE.txt")
 
     print(args.output)

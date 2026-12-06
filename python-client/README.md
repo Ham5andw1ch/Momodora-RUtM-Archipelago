@@ -111,3 +111,17 @@ four messages stack and fade out after about three and a half seconds.
 Use `/toast test` to check the overlay without a room, or `/toast off` and
 `/toast on` to control item toasts. The client sends notifications only to
 the game's loopback endpoint at `127.0.0.1:43808`.
+
+## Live progress map
+
+Connect the **Archipelago Momodora Client** to your slot and select **Open Map**
+or type `/map`. The client opens a browser tab on loopback. The map uses the
+connected slot's check list, received items, and options without a tracker YAML.
+Select a region to see its checks or enable **Show missing only** to hide collected
+checks in the list. Newly confirmed checks flash on the map.
+
+The map is a region schematic. It marks remaining checks in or out of logic
+after slot inventory syncs. The movement-exploit marker currently covers the
+Bakman Patch Garden Key skip. With Hard Mode enabled, a check can be both in
+logic and dependent on that movement exploit. The tracker follows the slot's
+inventory even when the game is closed.

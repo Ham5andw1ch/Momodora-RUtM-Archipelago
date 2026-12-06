@@ -56,3 +56,6 @@ The optional startup proxy launches the bridge beside the game. It is an alterna
 - The process-memory path requires a compatible Windows/Wine game process for live validation. Static Python tests do not verify game offsets or live writes.
 
 The Momodora status panel lives in the standard Archipelago window. It combines Archipelago room state, gameplay events, and the inventory watcher's bridge observations. The [beta setup guide](python-client/BETA_SETUP.md) ships in the release ZIP alongside the matching APWorld and bridge. The native startup proxy is built separately.
+
+The client also serves a live browser [progress map](python-client/README.md#live-progress-map).
+It reads the connected slot's progress and evaluates the APWorld's rules against the slot inventory.

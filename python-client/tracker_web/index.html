@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Momodora Progress Map</title>
+<link rel="stylesheet" href="/map.css">
+<script defer src="/map.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Momodora Progress Map</h1><p id="connection" role="status">Connecting to the Momodora client…</p></div>
+    <div id="progress" aria-live="polite"></div>
+  </header>
+  <div class="legend" aria-label="Map legend">
+    <span class="collected">Collected</span><span class="in">In logic</span>
+    <span class="out">Out of logic</span><span class="trick">Movement exploit</span>
+    <span class="unknown">Logic unavailable</span>
+  </div>
+  <div class="layout" id="layout" hidden>
+    <section class="map-scroll" aria-label="Region map">
+      <div id="map"><canvas id="paths" aria-hidden="true"></canvas></div>
+    </section>
+    <section class="checks" aria-labelledby="region-title">
+      <h2 id="region-title"></h2>
+      <label><input id="missing-only" type="checkbox"> Show missing only</label>
+      <ul id="checks"></ul>
+    </section>
+  </div>
+</main>
+</body>
+</html>

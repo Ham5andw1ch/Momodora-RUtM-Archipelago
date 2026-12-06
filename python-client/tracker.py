@@ -1,0 +1,169 @@
+"""Read-only browser tracker backed by the connected Momodora slot."""
+import asyncio
+import pkgutil
+from collections import Counter
+from types import SimpleNamespace
+
+from BaseClasses import CollectionState, MultiWorld
+
+from . import Momo4World
+from .Items import BASE_OFFSET
+from .Locations import locations_by_region
+from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
+
+PLAYER = 1
+PARK = "Whiteleaf Memorial Park"
+GARDEN_SKIP = "Garden Key skip (Bakman Patch)"
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/map.css": ("map.css", "text/css"),
+    "/map.js": ("map.js", "text/javascript"),
+}
+
+
+class Reachability:
+    """Rebuild the APWorld graph for this slot and evaluate its current inventory."""
+
+    def __init__(self, settings, location_ids):
+        def has_category(field):
+            return any(getattr(location, field) and location.code + BASE_OFFSET in location_ids
+                       for locations in locations_by_region.values() for location in locations.values())
+
+        options = SimpleNamespace(
+            goal=Goal(settings.get("goal", 0)),
+            hard_mode=HardMode(settings.get("hard_mode", 0)),
+            bugs=IvoryBugs(int(has_category("ivory_bug"))),
+            vitality=VitalityFragments(int(has_category("vitality_fragment"))),
+        )
+        self.multiworld = MultiWorld(1)
+        self.world = Momo4World(self.multiworld, PLAYER)
+        self.multiworld.worlds[PLAYER] = self.world
+        self.world.options = options
+        self.world.create_regions()
+        self.world.set_rules()
+        self.regions = [
+            {"name": region.name,
+             "exits": [exit.name for exit in region.exits if exit.connected_region is not None]}
+            for region in self.multiworld.get_regions(PLAYER) if region.name != "Menu"
+        ]
+        self.locations = {
+            location.address: location for location in self.multiworld.get_locations(PLAYER)
+            if location.address in location_ids
+        }
+        self.item_names = {code: name for name, code in self.world.item_name_to_id.items()}
+        self.park_entrance = self.multiworld.get_entrance(PARK, PLAYER)
+
+    def evaluate(self, received):
+        inventory = Counter(entry.item for entry in received)
+
+        def reachable():
+            state = CollectionState(self.multiworld)
+            for code, count in inventory.items():
+                name = self.item_names.get(code)
+                if name:
+                    for _ in range(count):
+                        state.collect(self.world.create_item(name), prevent_sweep=True)
+            return {code for code, location in self.locations.items() if location.can_reach(state)}
+
+        in_logic = reachable()
+        garden_key = self.world.item_name_to_id["Garden Key"]
+        bakman_patch = self.world.item_name_to_id["Bakman Patch"]
+        if inventory[garden_key] or not inventory[bakman_patch]:
+            return in_logic, set()
+
+        # Re-evaluate only the park entrance. All downstream check requirements still apply.
+        original_rule = self.park_entrance.access_rule
+        try:
+            self.park_entrance.access_rule = lambda state: state.has("Garden Key", PLAYER)
+            without_skip = reachable()
+            self.park_entrance.access_rule = lambda state: state.has("Bakman Patch", PLAYER)
+            with_skip = reachable()
+        finally:
+            self.park_entrance.access_rule = original_rule
+        return in_logic, with_skip - without_skip
+
+
+class ProgressMap:
+    def __init__(self, context):
+        self.context = context
+        self.runner = None
+        self.url = None
+        self.graph_key = None
+        self.graph = None
+        self.start_lock = asyncio.Lock()
+
+    async def start(self):
+        from aiohttp import web
+
+        async with self.start_lock:
+            if self.runner is None:
+                app = web.Application()
+                app.router.add_get("/{path:.*}", self.respond)
+                runner = web.AppRunner(app, access_log=None)
+                await runner.setup()
+                try:
+                    await web.TCPSite(runner, "127.0.0.1", 0).start()
+                    port = runner.addresses[0][1]
+                except BaseException:
+                    await runner.cleanup()
+                    raise
+                self.url = f"http://127.0.0.1:{port}"
+                self.runner = runner
+        return self.url
+
+    async def close(self):
+        async with self.start_lock:
+            if self.runner is not None:
+                await self.runner.cleanup()
+
+    def snapshot(self):
+        ctx = self.context
+        if not ctx.server or ctx.slot is None or ctx.base_offset is None:
+            self.graph_key = self.graph = None
+            return {"status": "disconnected", "checks": [], "regions": []}
+
+        location_ids = frozenset(ctx.server_locations)
+        key = location_ids, ctx.world_settings.get("goal"), ctx.world_settings.get("hard_mode")
+        if self.graph_key != key:
+            self.graph = Reachability(ctx.world_settings, location_ids)
+            self.graph_key = key
+
+        in_logic, tricks = self.graph.evaluate(ctx.items_received) if ctx.history_ready else (set(), set())
+        checks = []
+        for code in sorted(location_ids):
+            location = self.graph.locations.get(code)
+            collected = code in ctx.checked_locations
+            logic = None
+            if ctx.history_ready and location is not None and not collected:
+                logic = "in" if code in in_logic else "out"
+            checks.append({
+                "id": code,
+                "name": location.name if location else f"Location {code}",
+                "region": location.parent_region.name if location else "Unmapped checks",
+                "collected": collected,
+                "logic": logic,
+                "trick": GARDEN_SKIP if code in tricks and not collected else None,
+            })
+        return {
+            "status": "connected" if ctx.history_ready else "syncing",
+            "session": str(hash(ctx.room_scope())),
+            "regions": self.graph.regions,
+            "checks": checks,
+        }
+
+    async def respond(self, request):
+        from aiohttp import web
+
+        if request.headers.getall("Host", []) != [self.url.removeprefix("http://")]:
+            raise web.HTTPForbidden(text="Open the map from the Momodora client.")
+        headers = {
+            "Cache-Control": "no-store",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        }
+        if request.path == "/state.json":
+            return web.json_response(self.snapshot(), headers=headers)
+        if request.path not in ASSETS:
+            raise web.HTTPNotFound()
+        name, content_type = ASSETS[request.path]
+        content = pkgutil.get_data(__package__, f"tracker_web/{name}")
+        return web.Response(body=content, content_type=content_type, charset="utf-8", headers=headers)

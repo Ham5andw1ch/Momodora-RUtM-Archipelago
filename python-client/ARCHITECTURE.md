@@ -108,3 +108,20 @@ version and waits for confirmation.
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
 The repository's `./build.sh` forwards its arguments to `build_apworld.py`. The packager builds the single-file bridge executable and the native DirectX startup proxy with the toast overlay. It embeds the host in the launcher APWorld and packages that APWorld, the host under `MomodoraBridge/`, the proxy, and the setup instructions and licenses in `Momodora-Beta.zip`. Use `--release-output PATH` to change the ZIP path.
+
+## Progress map
+
+[tracker.py](tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
+on an ephemeral loopback port. The browser polls once per second. The server
+starts on demand from the client and closes on client shutdown. The map
+requires the exact loopback host and sends no room credentials to the browser.
+
+The server's location list controls which checks appear. The tracker infers
+the optional bug and vitality categories from those IDs, reads goal and Hard
+Mode from slot data, and rebuilds the APWorld's region graph and rules. It
+evaluates those rules with a fresh Archipelago collection state built from
+received items after history sync. It evaluates the documented Garden Key skip
+as a separate route by changing only the park entrance rule, so the check's
+own item requirements still apply. The browser map uses a schematic of the
+same region graph. The APWorld archive bundles its static assets and
+[license notices](../TRACKER-NOTICES.md).

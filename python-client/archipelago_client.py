@@ -1,6 +1,7 @@
 """Momodora integration with Archipelago's standard client window."""
 import asyncio
 import logging
+import webbrowser
 from uuid import uuid4
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
@@ -10,6 +11,7 @@ from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_id
 from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
 from .Items import get_all_items
 from .toasts import send_toast
+from .tracker import ProgressMap
 
 logger = logging.getLogger("Client")
 
@@ -23,6 +25,11 @@ def item_name(item):
 
 
 class MomodoraCommands(ClientCommandProcessor):
+    def _cmd_map(self):
+        """Open the live Momodora progress map in your browser."""
+        asyncio.create_task(self.ctx.open_map())
+        return True
+
     def _cmd_game(self):
         """Inspect the attached Momodora 1.07 save."""
         async def display():
@@ -79,6 +86,7 @@ class MomodoraContext(CommonContext):
 
     def __init__(self, address, password):
         super().__init__(address, password)
+        self.progress_map = ProgressMap(self)
         self.base_offset = None
         self.history_ready = False
         self.sync_inventory = True
@@ -92,6 +100,15 @@ class MomodoraContext(CommonContext):
         self.confirmation_scope = None
         self.confirmed_checks = set()
         self.last_confirmed_check = None
+
+    async def open_map(self):
+        try:
+            url = await self.progress_map.start()
+        except (ImportError, OSError) as error:
+            logger.error("Could not start the progress map: %s", error)
+            return
+        logger.info("Momodora progress map: %s", url)
+        await asyncio.to_thread(webbrowser.open, url)
 
     def show_toast(self, message, *spans, force=False):
         if self.toasts_enabled or force:
@@ -409,7 +426,12 @@ class MomodoraContext(CommonContext):
 
                 button_text = MDButtonText(text="Details")
                 button = MDButton(button_text, style="text", size_hint_y=None, height=dp(32))
-                panel.add_widget(button)
+                actions = BoxLayout(size_hint_y=None, height=dp(32))
+                actions.add_widget(button)
+                map_button = MDButton(MDButtonText(text="Open Map"), style="text")
+                map_button.bind(on_release=lambda _button: asyncio.create_task(self.ctx.open_map()))
+                actions.add_widget(map_button)
+                panel.add_widget(actions)
                 details = MDLabel(size_hint_y=None, halign="left")
 
                 def refresh(_dt=0):
@@ -478,6 +500,7 @@ async def main(args):
                 await context.gameplay.restore_shop()
             except (RuntimeError, OSError, asyncio.TimeoutError):
                 logger.warning("Could not restore shop stock. Restart Momodora to restore the native stock.")
+        await context.progress_map.close()
         await context.shutdown()
 
 

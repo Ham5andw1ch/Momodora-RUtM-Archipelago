@@ -1,1 +1,2 @@
 websockets>=13,<17
+aiohttp>=3.9,<4

@@ -22,3 +22,6 @@ To run without the proxy and in-game overlay, leave the original game DLL in pla
 - Windows PowerShell: `.\MomodoraBridge\Momodora.MemoryHost.exe --write`
 - Linux with Protontricks: `protontricks-launch --appid 428550 "$PWD/MomodoraBridge/Momodora.MemoryHost.exe" --write`
 - Wine: run `wine MomodoraBridge/Momodora.MemoryHost.exe --write` in the game's Wine prefix.
+
+Use **Open Map** in the Momodora client to track check progress and reachability
+in your browser. It uses your active Archipelago slot.
