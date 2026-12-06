@@ -27,8 +27,8 @@ def main():
         parser.error("--upstream must point to the original MomodoraArchipelagoRandomizer checkout")
 
     memory = project / "memory-helper"
-    bridge_files = ("Momodora.MemoryHost.exe", "Momodora.Memory.dll")
-    subprocess.run([str(memory / "build.sh")], check=True)
+    host_name = "Momodora.MemoryHost.exe"
+    subprocess.run([str(memory / "build-loader.sh")], check=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
         for source in sorted(world.rglob("*")):
@@ -41,8 +41,7 @@ def main():
 
         for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py"):
             archive.write(client / name, "momo4/" + name)
-        for name in bridge_files:
-            archive.write(memory / name, "momo4/" + name)
+        archive.write(memory / host_name, "momo4/" + host_name)
         archive.write(license_file, "momo4/LICENSE")
         archive.write(project / "VERSION", "momo4/VERSION")
         archive.writestr("momo4/archipelago.json", json.dumps({
@@ -54,10 +53,11 @@ def main():
     release.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(release, "w", ZIP_DEFLATED) as archive:
         archive.write(args.output, "momo4.apworld")
-        for name in bridge_files:
-            archive.write(memory / name, name)
+        archive.write(memory / host_name, "MomodoraBridge/" + host_name)
+        archive.write(memory / "d3dx9_43.dll", "d3dx9_43.dll")
         archive.write(client / "BETA_SETUP.md", "README.md")
         archive.write(memory / "LICENSE", "LICENSE")
+        archive.write(memory / "DearImGui-LICENSE.txt", "DearImGui-LICENSE.txt")
 
     print(args.output)
     print(release)

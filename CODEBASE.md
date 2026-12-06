@@ -46,7 +46,7 @@ The optional startup proxy launches the bridge beside the game. It is an alterna
 - The gameplay snapshot carries player form so the Archipelago client can send the first transformation message.
 - The overlay receives bounded loopback UDP messages on port `43808` with optional RGB spans; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
 - The overlay displays a startup toast using the mod version in [VERSION](VERSION). The APWorld build uses the same version in its metadata. The Launcher client sends a separate toast after the bridge confirms game attachment.
-- The APWorld build combines the upstream world rules with this client and the compiled bridge artifacts. [build_apworld.py](python-client/build_apworld.py) is the packaging entry point; do not treat the generated archive as the authoritative source for the upstream rules.
+- [build.sh](build.sh) invokes [build_apworld.py](python-client/build_apworld.py) to combine the upstream world rules with this client and the compiled bridge executable and bundles the result with the native startup proxy and toast overlay. The upstream checkout is the authoritative source for the world rules.
 - The memory bridge keeps item IDs and remaining uses aligned when editing inventory. It also repairs equipped uses for unlimited-use deliveries using the 1.07 item data.
 
 ## Checks

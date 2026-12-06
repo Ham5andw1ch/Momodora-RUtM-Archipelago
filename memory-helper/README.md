@@ -40,6 +40,8 @@ separator, and a UTF-8 second-page description (up to 239 bytes). A payload
 without a separator uses the default title.
 The bridge caches immutable GameMaker label buffers for the game process
 lifetime. Stock changes update the label pointers in the same guarded write.
+In 1.07, the Cinder Chambers merchant's Red Ring slot (source 14) uses
+shop table offset `0x80`, matching the upstream merchant inventory routine.
 `shop-label SOURCE TOKEN LABEL` repairs only the label pointers when
 the source still contains that token in its shop room. The command can run
 during dialogue to recover text the game has reset. `shop-hold SOURCE:TOKEN[,SOURCE:TOKEN...]`
@@ -67,7 +69,7 @@ The gameplay snapshot ends with the player form read from the loaded 1.07 save s
 | [MomodoraLoader.c](MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
 | [MomodoraLoader.def](MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
 | [MomodoraOverlay.cpp](MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
-| [build.sh](build.sh) | Builds `Momodora.Memory.dll` and `Momodora.MemoryHost.exe` with Mono |
+| [build.sh](build.sh) | Compiles the memory and source-map code directly into `Momodora.MemoryHost.exe` with Mono |
 | [build-loader.sh](build-loader.sh) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay |
 
 ## Change guide
@@ -89,4 +91,4 @@ From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh`
 
 The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` after the version handshake. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
 
-The beta ZIP produced by `python-client/build_apworld.py` contains the same host and library embedded in the APWorld. Manual startup and the optional startup proxy use the same binaries. See [Beta setup](../python-client/BETA_SETUP.md).
+The beta ZIP produced by the root `./build.sh` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld embeds the same host executable. See [Beta setup](../python-client/BETA_SETUP.md).

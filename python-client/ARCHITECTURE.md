@@ -107,4 +107,4 @@ version and waits for confirmation.
 
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
-`build_apworld.py` builds the bridge once, packages the launcher APWorld, and produces `Momodora-Beta.zip` with that APWorld, the same bridge binaries, and `BETA_SETUP.md` as `README.md`. Use `--release-output PATH` to change the ZIP path.
+The repository's `./build.sh` forwards its arguments to `build_apworld.py`. The packager builds the single-file bridge executable and the native DirectX startup proxy with the toast overlay. It embeds the host in the launcher APWorld and packages that APWorld, the host under `MomodoraBridge/`, the proxy, and the setup instructions and licenses in `Momodora-Beta.zip`. Use `--release-output PATH` to change the ZIP path.

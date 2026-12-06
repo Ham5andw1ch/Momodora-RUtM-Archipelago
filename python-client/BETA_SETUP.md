@@ -1,29 +1,24 @@
 # Momodora Archipelago beta setup
 
-Use Momodora: Reverie Under the Moonlight **1.07** and the files from the same ZIP. Extract the ZIP, use **Install APWorld** in the Archipelago Launcher to install or replace `momo4.apworld`, then restart the Launcher. Keep `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` together in the extracted folder. The client verifies that it and the running bridge have the same release version before connecting.
+Use the Steam build of Momodora: Reverie Under the Moonlight **1.07** and extract the release ZIP. Use **Install APWorld** in the Archipelago Launcher to install or replace `momo4.apworld`, then restart the Launcher.
 
-## Windows
+## Install the startup proxy and overlay
 
-Start Momodora. Open PowerShell in the extracted folder and run:
-
-```powershell
-.\Momodora.MemoryHost.exe --write
-```
-
-## Linux with Steam Proton
-
-Start Momodora through Steam. With Protontricks installed, run this from the extracted folder to start the bridge in the game's Proton environment:
-
-```sh
-protontricks-launch --appid 428550 "$PWD/Momodora.MemoryHost.exe" --write
-```
-
-For a Wine installation, launch the bridge with `wine` in the same Wine prefix as the game and pass `--write`.
+1. Close Momodora. In Steam, open **Manage → Browse local files** for the game.
+2. In the game folder, rename the original `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll`. If that backup already exists from an earlier install, keep it and skip the rename. The proxy forwards DirectX calls to this original library.
+3. Copy `d3dx9_43.dll` and the `MomodoraBridge` folder from the ZIP into the game folder, beside `MomodoraRUtM.exe`. If upgrading, replace the proxy and host. You can remove the old `Momodora.Memory.dll` from `MomodoraBridge`.
+4. On Linux with Steam Proton, set this game's Steam launch options to `WINEDLLOVERRIDES="d3dx9_43=n,b" %command%`. If you already set DLL overrides, add `d3dx9_43=n,b` to the list. On Windows, launch through Steam as usual.
 
 ## Play
 
-Keep the bridge running. Open **Momodora Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
+Start Momodora. The proxy starts the bridge automatically. Open **Momodora Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
 
-Open **Details** in the client to see the save and inventory sync state, bridge build, and diagnostics. If the bridge says it is read-only, restart it with `--write`.
+Open **Details** in the client to see the save and inventory sync state, bridge build, and diagnostics. If you started the bridge manually and it says it is read-only, restart it with `--write`.
 
-The optional `d3dx9_43.dll` startup proxy is built separately with `memory-helper/build-loader.sh`. See **Optional startup proxy** in the repository's `python-client/README.md` for installation and the Proton DLL override. Use one bridge launch method at a time.
+## Manual bridge startup
+
+To run without the proxy and in-game overlay, leave the original game DLL in place. Start Momodora and launch the host using one of these commands from the extracted ZIP folder.
+
+- Windows PowerShell: `.\MomodoraBridge\Momodora.MemoryHost.exe --write`
+- Linux with Protontricks: `protontricks-launch --appid 428550 "$PWD/MomodoraBridge/Momodora.MemoryHost.exe" --write`
+- Wine: run `wine MomodoraBridge/Momodora.MemoryHost.exe --write` in the game's Wine prefix.

@@ -6,20 +6,20 @@ For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITE
 
 ## Beta setup
 
-Extract `Momodora-Beta.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld and the two matching bridge binaries. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
+Extract `Momodora-Beta.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
 
-Build the ZIP with `python3 python-client/build_apworld.py` on Linux with Mono development tools installed. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Use `--upstream PATH` to select another checkout. The build writes `python-client/Momodora-Beta.zip` alongside `python-client/momo4.apworld` and leaves both bridge binaries in `memory-helper/`. The APWorld preserves upstream rules and IDs.
+Run `./build.sh` from the repository root to build the ZIP on Linux with Python 3, Mono development tools, and the 32-bit MinGW-w64 C and C++ cross-compilers installed. The first build uses `curl`, `sha256sum`, and `tar` to download and verify Dear ImGui. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Pass `--upstream PATH` to select another checkout or `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/Momodora-Beta.zip` alongside `python-client/momo4.apworld` and leaves the bridge executable and DirectX proxy in `memory-helper/`. The APWorld preserves upstream rules and IDs.
 
 The Momodora panel appears below the room connection controls. It shows the connection and game version, any action needed before play, and run progress such as confirmed checks and goal requirements. A shop token observed during dialogue is shown separately from checks queued for server confirmation. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 
 For the optional standalone terminal client, install `python-client/requirements.txt` and run `python3 python-client/client.py wss://archipelago.gg:PORT SLOT --sync-inventory`. For a room without TLS, specify `ws://HOST:PORT` explicitly. Neither Python client needs Wine or a Python process-memory package.
 
-## Optional startup proxy
+## Startup proxy and overlay
 
 For the Steam 1.07 build, `./memory-helper/build-loader.sh` builds a 32-bit `d3dx9_43.dll` startup proxy using MinGW-w64 and builds the C# bridge. The native proxy loads with the game and starts the bridge without a console window. The bridge stays bound to that game process and stops when it exits. The native launcher runs in the game, and the C# memory manager stays in its own background process.
 
-1. Close Momodora and any running bridge. In the game directory, rename the existing `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll`. Keep that original file there so the proxy can forward calls to it.
-2. Copy the built `memory-helper/d3dx9_43.dll` into the game directory. Create a `MomodoraBridge` subfolder and put `Momodora.MemoryHost.exe` and `Momodora.Memory.dll` in it.
+1. Close Momodora and any running bridge. In the game directory, rename the original `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll` on first install. Keep that original file there so the proxy can forward calls to it.
+2. Copy `d3dx9_43.dll` and the `MomodoraBridge` folder from the ZIP into the game directory. On upgrades, keep the original DLL backup and replace the proxy and host.
 3. On Steam with Proton, set the game’s launch options to `WINEDLLOVERRIDES="d3dx9_43=n,b" %command%`. If you already set DLL overrides for the game, add `d3dx9_43=n,b` to that list.
 4. Launch Momodora normally, load a save, and connect the native Archipelago client to your room.
 

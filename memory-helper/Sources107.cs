@@ -33,7 +33,7 @@ namespace Momodora.Memory
             new Source(true, 0xde0), // 11
             new Source(true, 0xc80), // 12
             new Source(true, 0x60), // 13
-            new Source(true, 0x70), // 14
+            new Source(true, 0x80), // 14, Cinder Chambers Red Ring merchant slot
             new Source(true, 0xec0), // 15
             new Source(true, 0xce0), // 16
             new Source(true, 0xe10), // 17
