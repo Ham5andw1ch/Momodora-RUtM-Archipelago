@@ -523,6 +523,8 @@ namespace Momodora.Memory
 
         private const int HazelBadge = 25;
         private const int EriHazelBadgeTrade = 29;
+        private const int MapleLeaf = 42;
+        private const int FreshSpringLeaf = 43;
 
         private bool HazelBadgeSpent(long state) =>
             ReadDouble(state + Sources107.FieldOffset(EriHazelBadgeTrade)) == 1;
@@ -564,24 +566,30 @@ namespace Momodora.Memory
             }
             var seen = new HashSet<int>();
             var retained = new List<int>();
+            bool springLeafEarned = earned.ContainsKey(FreshSpringLeaf);
+            bool removeMapleLeaf = springLeafEarned && inventory.Contains(FreshSpringLeaf);
+            int downgradeIndex = managed.Contains(FreshSpringLeaf) && !springLeafEarned &&
+                !inventory.Contains(MapleLeaf) ? Array.IndexOf(inventory, (double)FreshSpringLeaf) : -1;
             int kept = 0;
             for (int i = 0; i < count; i++)
             {
                 var value = inventory[i];
                 int id = (int)value;
-                if (value == id && managed.Contains(id) &&
-                    (!earned.ContainsKey(id) || !seen.Add(id)))
+                if (i != downgradeIndex && (value == MapleLeaf && removeMapleLeaf ||
+                    value == id && managed.Contains(id) && (!earned.ContainsKey(id) || !seen.Add(id))))
                 {
                     removed.Add(id);
                     continue;
                 }
 
-                if (kept != i)
+                if (kept != i || i == downgradeIndex)
                 {
                     var destination = start + kept * 16;
                     var before = Read(destination, 16);
-                    var after = Read(start + i * 16, 16);
+                    var after = i == downgradeIndex ? InventoryEntry(MapleLeaf) : Read(start + i * 16, 16);
                     changes.Add(new MemoryChange(destination, before, after));
+                    if (i == downgradeIndex)
+                        removed.Add(FreshSpringLeaf);
                 }
                 retained.Add(i);
                 kept++;
@@ -625,10 +633,11 @@ namespace Momodora.Memory
                 inventory.Count(item => item >= 50 && item <= 53 && !managed.Contains((int)item)) +
                 seen.Count(id => id >= 50 && id <= 53));
             Func<bool> usesUnchanged = () => true;
-            if (kept != count)
+            if (kept != count || downgradeIndex >= 0)
             {
-                usesUnchanged = QueueInventoryUses(changes, inventory, retained, new double[0]);
-                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
+                usesUnchanged = QueueInventoryUses(changes, inventory, retained, new double[0], downgradeIndex, MapleLeaf);
+                if (kept != count)
+                    changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
             }
 
             if (changes.Count == 0)
@@ -710,6 +719,7 @@ namespace Momodora.Memory
             var equipmentAddress = EquipmentSlots();
             var equipment = ReadEquipment(equipmentAddress);
             bool addEntry = id != 54 && !inventory.Contains(id) && !equipment.Contains(id);
+            int upgradeIndex = id == FreshSpringLeaf && addEntry ? Array.IndexOf(inventory, (double)MapleLeaf) : -1;
 
             var grid = Follow(0x23782F4, 0x14, 0x0);
             var initialUses = ItemMaxUses(grid, id);
@@ -747,7 +757,7 @@ namespace Momodora.Memory
                     QueueDouble(changes, fragmentAddress, quantity);
                 }
             }
-            else if (id == 43 && addEntry)
+            else if (id == FreshSpringLeaf && addEntry)
             {
                 QueueDouble(changes, Sources107.Address(this, 28), 1);
             }
@@ -781,21 +791,19 @@ namespace Momodora.Memory
             }
 
             Func<bool> usesUnchanged = () => true;
+            bool appendEntry = addEntry && upgradeIndex < 0;
             if (addEntry || unlimited)
                 usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count),
-                    addEntry ? new[] { initialUses } : new double[0]);
+                    appendEntry ? new[] { initialUses } : new double[0], upgradeIndex, id);
             if (addEntry)
             {
-                if (count == capacity)
+                if (appendEntry && count == capacity)
                     throw new InvalidOperationException("The game has no allocated inventory slot for this item.");
-                var slot = start + count * 16;
+                var slot = start + (appendEntry ? count : upgradeIndex) * 16;
                 var prior = Read(slot, 16);
-                var entry = new byte[16];
-                // The game stores each ID as a GameMaker real value. Initialize the
-                // full entry so an unused slot's old flags and type cannot survive.
-                Buffer.BlockCopy(BitConverter.GetBytes((double)id), 0, entry, 0, sizeof(double));
-                changes.Add(new MemoryChange(slot, prior, entry));
-                changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
+                changes.Add(new MemoryChange(slot, prior, InventoryEntry(id)));
+                if (appendEntry)
+                    changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
             }
             if (changes.Count == 0)
                 return false;
@@ -815,13 +823,21 @@ namespace Momodora.Memory
                 throw new InvalidOperationException("The game changed while preparing the inventory update. Try again.");
 
             ApplyChanges(changes, id, audit);
-            audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (addEntry ? 1 : 0)}");
+            audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (appendEntry ? 1 : 0)}");
             return true;
+        }
+
+        private static byte[] InventoryEntry(int id)
+        {
+            // Initialize the entire GameMaker real value, including its flags and type.
+            var entry = new byte[16];
+            Buffer.BlockCopy(BitConverter.GetBytes((double)id), 0, entry, 0, sizeof(double));
+            return entry;
         }
 
         // Native inventory additions append a use count at the same index as the item ID.
         private Func<bool> QueueInventoryUses(List<MemoryChange> changes, double[] inventory,
-            IEnumerable<int> retained, double[] appendedUses)
+            IEnumerable<int> retained, double[] appendedUses, int replacementIndex = -1, int replacementId = 0)
         {
             var header = InventoryUsesHeader();
             var start = ReadPointer(header + 0xc);
@@ -835,8 +851,9 @@ namespace Momodora.Memory
             var values = new List<double>();
             foreach (int index in retained)
             {
-                var maximum = ItemMaxUses(grid, (int)inventory[index]);
-                if (maximum == UnlimitedUses || index >= count ||
+                bool replaced = index == replacementIndex;
+                var maximum = ItemMaxUses(grid, replaced ? replacementId : (int)inventory[index]);
+                if (replaced || maximum == UnlimitedUses || index >= count ||
                     BitConverter.ToInt32(priorUses, index * 16 + 12) != 0)
                 {
                     values.Add(maximum);

@@ -5,6 +5,9 @@ This folder owns the Windows-process boundary for Momodora 1.07, plus the option
 Inventory reconciliation uses the loaded save's Eri trade flag (source 29)
 to keep a spent Hazel Badge consumed. The bridge trims a previously restored
 badge and skips future grants while that save records the completed trade.
+Fresh Spring Leaf grants replace Maple Leaf in its existing inventory slot and
+initialize the matching use count. Trimming also repairs saves with both leaves
+and restores Maple Leaf if an unearned upgrade must be removed.
 
 ## Runtime flow
 

@@ -40,6 +40,7 @@ At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
 key flags for randomized keys the slot has yet to receive.
 After trading the Hazel Badge to Eri, inventory sync keeps it consumed while
 the loaded save records the trade.
+Receiving the Fresh Spring Leaf upgrades the Maple Leaf in your inventory.
 
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
