@@ -4,6 +4,46 @@ namespace Momodora.Memory
 {
     internal static class Sources107
     {
+        // Native pickup dialogue entries from the original 1.07 GameMonitor.
+        private static readonly int[] PickupStringOffsets =
+        {
+            0xcc4, 0x21dc, 0x256c, 0x28bc, 0x2c0c, 0x4084, 0x4434, 0xb1c,
+            0x27c, 0x4a8c, 0x4e3c, 0x11b0, 0x35cc, 0x317c, 0x3cac, 0x5494,
+            0x5020, 0x1f0c, 0x2934, 0x2d84, 0x9f8, 0x428, 0x68a0, 0x6c10,
+            0x2338, 0x2788, 0x2a58, 0x2eec, 0x3f4, 0x740, 0x5a60, 0x160,
+        };
+        private static readonly string[] PickupStringKeys =
+        {
+            "sys_dia03", "sys_dia04", "sys_dia05", "sys_dia06", "sys_dia07", "sys_dia08", "sys_dia09", "sys_dia10",
+            "sys_dia12", "sys_dia18", "sys_dia19", "sys_dia21", "sys_dia24", "sys_dia25", "sys_dia26", "sys_dia28",
+            "sys_dia29", "sys_dia30", "sys_dia40", "sys_dia41", "sys_dia44", "sys_dia47", "sys_dia48", "sys_dia49",
+            "sys_dia50", "sys_dia51", "sys_dia52", "sys_dia53", "sys_dia54", "sys_dia55", "eri03_dia07", "impnpc_dia08",
+        };
+        private static readonly int[] PickupStrings =
+        {
+            1, 2, 1, 6, 10, 18, 8, 5,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, 20, 22, 1, 24,
+            11, 12, 1, 9, 21, 30, 31, 3,
+            4, 14, 19, 13, 5, 25, 23, 7,
+            7, 7, 7, 7, 7, 7, 7, 7,
+            7, 7, 7, 7, 7, 7, 7, 7,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 27, 26, 28, 29,
+            15, 16, 17,
+        };
+
+        public static int PickupStringOffset(int source)
+        {
+            if (source < 0 || source >= PickupStrings.Length || PickupStrings[source] < 0)
+                return -1;
+            return PickupStringOffsets[PickupStrings[source]];
+        }
+
+        public static string PickupStringKey(int offset) =>
+            PickupStringKeys[Array.IndexOf(PickupStringOffsets, offset)];
+
         private struct Source
         {
             public readonly bool Shop;

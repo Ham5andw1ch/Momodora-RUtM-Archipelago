@@ -23,11 +23,16 @@ LOCATION_NAMES = {location.code: name for name, location in get_all_locations().
 SHOP_TOKENS = (19, 20, 29, 30)
 SHOP_TITLE_BYTES = 47
 SHOP_DESCRIPTION_BYTES = 239
-SHOP_CLASSIFICATIONS = (
+ITEM_CLASSIFICATIONS = (
     (ItemClassification.progression, "Progression"),
     (ItemClassification.useful, "Useful"),
     (ItemClassification.trap, "Trap"),
 )
+
+
+def native_text(line, limit):
+    text = " ".join(line.replace("\0", "").split())
+    return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore").encode("utf-8")
 
 
 # The compact bridge payload is the input contract for gameplay decisions.
@@ -77,6 +82,8 @@ class Gameplay:
         self.goal_sent = False
         self.meow_sent = False
         self.last_error = None
+        self.pickup_labels_active = False
+        self.pickup_label_error = None
         self.shop_room = None
         self.shop_stock = {}
         self.shop_ready = False
@@ -167,6 +174,9 @@ class Gameplay:
                 self.previous = None
             self.pickup = None
             self.shop_dialogue_checks.clear()
+            if self.pickup_labels_active:
+                async with open_game() as game:
+                    await self.update_pickup_labels(game)
             if self.shop_stock and not self.save_sync:
                 await self.restore_shop()
             return
@@ -210,6 +220,10 @@ class Gameplay:
                     munny.save_loaded = False
                 elif ctx.inventory_watcher and ctx.inventory_watcher.bridge_writable is True:
                     await munny.observe_save(game, sample, saved_at_bell)
+            if ctx.sync_inventory and not rollback and sample.health > 0:
+                await self.update_pickup_labels(game, sample)
+            elif self.pickup_labels_active:
+                await self.update_pickup_labels(game)
             if rollback:
                 self.discard_unsaved()
                 self.shop_needs_reset = True
@@ -320,30 +334,61 @@ class Gameplay:
     def shop_sold_out(self, location):
         return location in self.ctx.checked_locations or self.has_queued_check(location)
 
-    def shop_label(self, source):
+    def placement_label(self, source):
         ctx = self.ctx
         placement = ctx.locations_info.get(ctx.base_offset + source)
+        if placement is None:
+            return None
+        classification = next(
+            (label for flag, label in ITEM_CLASSIFICATIONS if placement.flags & flag),
+            "Filler",
+        )
+        item = ctx.item_names.lookup_in_slot(placement.item, placement.player) or "Archipelago Item"
+        if placement.player != ctx.slot:
+            recipient = ctx.player_names.get(placement.player, f"Player {placement.player}")
+            item = f"{item} for {recipient}"
+        return classification, f"({classification}) {item}"
+
+    async def update_pickup_labels(self, game, sample=None):
+        if sample is not None and sample.conversation:
+            return
+        entries = []
+        if sample is not None:
+            for source in sorted(sample.room_sources - sample.sources):
+                if self.ctx.base_offset + source not in self.ctx.missing_locations:
+                    continue
+                placement = self.placement_label(source)
+                if placement:
+                    _, label = placement
+                    encoded = b64encode(native_text(f"Got {label}", SHOP_DESCRIPTION_BYTES)).decode("ascii")
+                    entries.append(f"{source}:{encoded}")
+        if not entries and not self.pickup_labels_active:
+            return
+        room = sample.room if sample is not None else -1
+        self.pickup_labels_active |= bool(entries)
+        try:
+            response = await game.request(" ".join(["pickup-labels", str(room), *entries]))
+        except BridgeError as error:
+            if str(error) != self.pickup_label_error:
+                self.report(f"Native pickup text waiting: {error}")
+                self.pickup_label_error = str(error)
+        else:
+            self.pickup_label_error = None
+            if response == "True" and not entries:
+                self.pickup_labels_active = False
+
+    def shop_label(self, source):
         title = "Archipelago Item"
         description = "Use /shop in Archipelago."
-        if placement is not None:
-            classification = next(
-                (label for flag, label in SHOP_CLASSIFICATIONS if placement.flags & flag),
-                "Filler",
-            )
-            item_name = ctx.item_names.lookup_in_slot(placement.item, placement.player)
-            description = f"Purchase: ({classification}) {item_name or title}"
+        placement = self.placement_label(source)
+        if placement:
+            classification, label = placement
             title = f"({classification[0]}) {title}"
-            if placement.player != ctx.slot:
-                recipient = ctx.player_names.get(placement.player, f"Player {placement.player}")
-                description = f"{description} for {recipient}"
-
-        def encode_line(line, limit):
-            text = " ".join(line.replace("\0", "").split())
-            return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore").encode("utf-8")
+            description = f"Purchase: {label}"
 
         # Base64 keeps both lines in one ASCII bridge argument.
-        first_page = encode_line(title, SHOP_TITLE_BYTES)
-        second_page = encode_line(description, SHOP_DESCRIPTION_BYTES)
+        first_page = native_text(title, SHOP_TITLE_BYTES)
+        second_page = native_text(description, SHOP_DESCRIPTION_BYTES)
         return b64encode(first_page + b"\0" + second_page).decode("ascii")
 
     async def shop_checks(self, game, sample):

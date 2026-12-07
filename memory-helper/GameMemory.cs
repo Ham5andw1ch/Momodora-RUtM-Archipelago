@@ -292,6 +292,84 @@ namespace Momodora.Memory
             Buffer.BlockCopy(bytes, 0, buffer, offset + ShopStringHeaderSize, bytes.Length);
         }
 
+        private static int pickupLabelProcess;
+        private static readonly Dictionary<int, MemoryChange> PickupLabels =
+            new Dictionary<int, MemoryChange>();
+
+        private long PickupLabelSlot(int offset)
+        {
+            var table = Follow(0x23782B8, 0xC, 0x0, 0x0);
+            var entry = ReadPointer(ReadPointer(table + offset) + 0xC);
+            var key = System.Text.Encoding.ASCII.GetBytes(Sources107.PickupStringKey(offset) + "\0");
+            if (ReadInt32(entry + 12) != 1 || !Read(ReadPointer(ReadPointer(entry)), key.Length).SequenceEqual(key))
+                throw new InvalidOperationException("Native pickup dialogue entry does not match its expected key.");
+            return entry + 0x10;
+        }
+
+        public bool UpdatePickupLabels(int room, Dictionary<int, byte[]> labels)
+        {
+            if (!writable)
+                return false;
+            if (pickupLabelProcess != ProcessId)
+            {
+                PickupLabels.Clear();
+                pickupLabelProcess = ProcessId;
+            }
+            if (labels.Count == 0 && PickupLabels.Count == 0)
+                return true;
+            if (!InGame || (room >= 0 && Room != room) || InConversation)
+                return false;
+
+            var desired = new Dictionary<int, byte[]>();
+            if (labels.Count != 0)
+            {
+                // A generic popup may be shared by several pickups. Only label it when
+                // one live source can trigger it in this room.
+                foreach (var group in FieldSources.Where(source => Sources107.IsInRoom(source, room))
+                    .GroupBy(Sources107.PickupStringOffset))
+                {
+                    if (group.Key < 0)
+                        continue;
+                    var available = group.Where(source => ReadSource(source) == 0).Take(2).ToArray();
+                    if (available.Length == 1 && labels.TryGetValue(available[0], out var label))
+                        desired.Add(group.Key, label);
+                }
+            }
+
+            foreach (var offset in PickupLabels.Keys.ToArray())
+            {
+                var change = PickupLabels[offset];
+                var slot = PickupLabelSlot(offset);
+                if (slot != change.Address || ReadInt32(slot + 12) != 1 ||
+                    !Read(slot, 4).SequenceEqual(change.After))
+                    PickupLabels.Remove(offset);
+                else if (!desired.ContainsKey(offset))
+                {
+                    Write(slot, change.Before);
+                    PickupLabels.Remove(offset);
+                }
+            }
+
+            foreach (var entry in desired)
+            {
+                var slot = PickupLabelSlot(entry.Key);
+                var before = Read(slot, 4);
+                if (ReadInt32(slot + 12) != 1 || BitConverter.ToUInt32(before, 0) == 0)
+                    throw new InvalidOperationException("Native pickup text has an unexpected format.");
+                var buffer = ShopLabels(new byte[0], entry.Value) + ShopTitleSize;
+                var after = BitConverter.GetBytes(checked((uint)buffer));
+                if (before.SequenceEqual(after))
+                    continue;
+                if (!InGame || Room != room || InConversation ||
+                    PickupLabelSlot(entry.Key) != slot || !Read(slot, 4).SequenceEqual(before))
+                    return false;
+                Write(slot, after);
+                PickupLabels[entry.Key] = new MemoryChange(slot,
+                    PickupLabels.TryGetValue(entry.Key, out var previous) ? previous.Before : before, after);
+            }
+            return true;
+        }
+
         private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;
 
         private void QueueShopLabels(List<MemoryChange> changes, long itemInfo, byte[] payload)

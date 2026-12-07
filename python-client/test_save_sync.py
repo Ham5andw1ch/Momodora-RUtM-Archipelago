@@ -1,4 +1,5 @@
 import sys
+from base64 import b64decode
 from contextlib import asynccontextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -35,7 +36,8 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             room_scope=lambda: ("room", 0, 1), sync_inventory=True,
             missing_locations={100, 108, 183}, checked_locations=set(),
             earned_items=lambda: [], send_msgs=AsyncMock(), toast_location=lambda location: None,
-            locations_info={100: SimpleNamespace(item=105, player=2), 108: SimpleNamespace(item=104, player=1)},
+            locations_info={100: SimpleNamespace(item=105, player=2, flags=1), 108: SimpleNamespace(item=104, player=1)},
+            item_names=SimpleNamespace(lookup_in_slot=lambda *_: "Astral Charm"), player_names={2: "TestHarness"},
             items_received=[], slot_concerns_self=lambda player: player == 1,
             munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
         )
@@ -54,8 +56,23 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
-        self.game.request.side_effect = replies.__getitem__
+        self.game.request.side_effect = lambda request: (
+            "True" if request.startswith("pickup-labels ") else replies[request]
+        )
         await self.watcher.poll()
+
+    async def test_native_pickup_text_preloads_and_clears_when_sync_pauses(self):
+        await self.poll()
+        request = next(call.args[0] for call in self.game.request.await_args_list
+                       if call.args[0].startswith("pickup-labels "))
+        command, room, entry = request.split()
+        source, encoded = entry.split(":")
+        self.assertEqual((command, room, source), ("pickup-labels", "25", "0"))
+        self.assertEqual(b64decode(encoded).decode(), "Got (Progression) Astral Charm for TestHarness")
+
+        self.ctx.sync_inventory = False
+        await self.poll()
+        self.game.request.assert_any_await("pickup-labels -1")
 
     async def test_field_and_shop_checks_wait_for_bell_then_retry_until_acknowledged(self):
         await self.poll()
