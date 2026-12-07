@@ -521,6 +521,12 @@ namespace Momodora.Memory
             47, 48, 49, 50, 51, 52, 53, 54
         };
 
+        private const int HazelBadge = 25;
+        private const int EriHazelBadgeTrade = 29;
+
+        private bool HazelBadgeSpent(long state) =>
+            ReadDouble(state + Sources107.FieldOffset(EriHazelBadgeTrade)) == 1;
+
         public string TrimInventory(Dictionary<int, int> earned, HashSet<int> managed, Action<string> audit = null)
         {
             RequireWritableSave();
@@ -532,6 +538,10 @@ namespace Momodora.Memory
                 throw new ArgumentException("Invalid server item totals.");
 
             var state = SaveState();
+            bool managesHazelBadge = managed.Contains(HazelBadge);
+            bool hazelBadgeSpent = managesHazelBadge && HazelBadgeSpent(state);
+            if (hazelBadgeSpent)
+                earned.Remove(HazelBadge);
             var room = Room;
             var header = Follow(0x23782DC, 0x1ac);
             var start = ReadPointer(header + 0xC);
@@ -625,7 +635,9 @@ namespace Momodora.Memory
                 return "";
 
             RequireWritableSave();
-            if (InventoryOpen || Room != room || SaveState() != state || !usesUnchanged() || Follow(0x23782DC, 0x1ac) != header ||
+            if (InventoryOpen || Room != room || SaveState() != state ||
+                (managesHazelBadge && HazelBadgeSpent(state) != hazelBadgeSpent) ||
+                !usesUnchanged() || Follow(0x23782DC, 0x1ac) != header ||
                 ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
                 !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
                 EquipmentSlots() != equipmentAddress || !ReadEquipment(equipmentAddress).SequenceEqual(equipment) ||
@@ -683,13 +695,16 @@ namespace Momodora.Memory
             if (InConversation)
                 throw new InvalidOperationException("Close the conversation or shop before reconciling inventory.");
 
+            var state = SaveState();
+            if (id == HazelBadge && HazelBadgeSpent(state))
+                return false;
+
             var header = Follow(0x23782DC, 0x1ac);
             var start = ReadPointer(header + 0xC);
             var countAddress = header + 4;
             var count = ReadInt32(countAddress);
             var capacity = InventoryCapacity(start);
             var inventory = ReadInventory(start, count, capacity);
-            var state = SaveState();
             var room = Room;
             var changes = new List<MemoryChange>();
             var equipmentAddress = EquipmentSlots();
@@ -790,6 +805,7 @@ namespace Momodora.Memory
                 string.Join(" ", changes.Select(change => change.Describe())));
 
             if (InConversation || InventoryOpen || !InGame || SaveState() != state || Room != room ||
+                (id == HazelBadge && HazelBadgeSpent(state)) ||
                 !usesUnchanged() || (equippedUses != 0 && EquippedUsesSlots() != equippedUses) ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
                 ReadInt32(countAddress) != count ||

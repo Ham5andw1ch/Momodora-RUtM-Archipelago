@@ -2,6 +2,10 @@
 
 This folder owns the Windows-process boundary for Momodora 1.07, plus the optional native startup proxy and Direct3D 9 toast overlay. Keep game-specific offsets and layouts here; the Python client should only speak the bridge protocol.
 
+Inventory reconciliation uses the loaded save's Eri trade flag (source 29)
+to keep a spent Hazel Badge consumed. The bridge trims a previously restored
+badge and skips future grants while that save records the completed trade.
+
 ## Runtime flow
 
 ```mermaid
@@ -40,6 +44,8 @@ separator, and a UTF-8 second-page description (up to 239 bytes). A payload
 without a separator uses the default title.
 The bridge caches immutable GameMaker label buffers for the game process
 lifetime. Stock changes update the label pointers in the same guarded write.
+In room 160, the Dull Pearl merchant slot (source 13) uses offset `0x50`.
+The adjacent offset `0x60` holds a player array used during the Step event.
 In 1.07, the Cinder Chambers merchant's Red Ring slot (source 14) uses
 shop table offset `0x80`, matching the upstream merchant inventory routine.
 `shop-label SOURCE TOKEN LABEL` repairs only the label pointers when

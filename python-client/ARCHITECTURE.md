@@ -28,12 +28,19 @@ flowchart TD
 Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
 Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
-If the slot has received the leaf and the check is still missing, the watcher
-can use the already-set flag when the player visits the spring room.
+Cinder Key reconciliation can set the key's pickup flag at its door. If the
+slot has received the relevant item, the watcher can use the already-set
+flag when the player visits the room of its still-pending check.
 
 The inventory watcher passes the slot's managed and received item IDs to the
 bridge. In a key's door room, the bridge uses those IDs to clear stale flags
 for unreceived randomized keys during the inventory trim transaction.
+
+To handle an early Soft Tissue grant that suppresses the vanilla pickup, the
+gameplay watcher checks the slot's received items and live inventory and
+equipment. It can report the pending check if the player holds the received
+item in the pickup room. A set pickup flag in that room also lets gameplay
+recover a pickup made with sync paused.
 
 Gameplay resolves each scouted shop item against the receiving slot's item
 catalog. It sends a bounded UTF-8 title and description in one Base64
@@ -130,10 +137,36 @@ Mode from slot data, and rebuilds the APWorld's region graph and rules. It
 evaluates those rules with a fresh Archipelago collection state built from
 received items after history sync. It evaluates the documented Garden Key skip
 as a separate route by changing only the park entrance rule, so the check's
-own item requirements still apply. The browser joins the snapshot's AP source
-indices to [rooms.json](tracker_web/rooms.json). Each row gives the pixel position
-on the 4960 × 2480 map and the corresponding Momodora 1.07 room ID. Checks sharing
-a primary room are grouped around one anchor. The APWorld archive bundles the
-coordinate table, UI assets, and [license notices](../TRACKER-NOTICES.md).
-The map image comes from an optional local copy in the Archipelago user data
-directory or the credited upstream image URL.
+own item requirements still apply. Choir inherits the park gate through
+the second Lubella fight and the Monastery Key gate through Fennel.
+The browser joins the snapshot's AP source
+indices to [rooms.json](tracker_web/rooms.json). Its source table assigns each
+mapped check to a Momodora 1.07 room ID or a list of merchant room IDs for
+shared shop stock. Linked pins use the same location ID for selection,
+collection status, and progress counts. The room table gives each room's piece
+origin on the 4960 × 2480 map. The browser centers each check cluster on its
+assigned piece, or places it above the gold save-bell square when one is present.
+The Dull Pearl shop in room 160 shares its map piece with a save bell.
+On the tracker, Whiteleaf Memorial Park Ivory Bug 2 is in room
+156 and Ivory Bug 3 is in room 155. In Royal Pinacotheca, the first and third
+Vitality Fragment pins use the room pieces for 199 and 210, respectively.
+Ivory Bug 2 is on the western piece (room 214) and Ivory Bug 3 is one piece
+east (room 213).
+The APWorld bundles the coordinate
+table, UI assets, [license notices](../TRACKER-NOTICES.md), and
+[`map-pieces.json`](tracker_web/map-pieces.json). Each occupied 64 × 64 grid
+piece stores its origin and a list of colored rectangles. The browser draws
+each piece as an independent SVG group. Checking **Inspect pieces** exposes
+the grid and labels pieces with known game room IDs.
+To regenerate the data with Pillow, run
+`python3 python-client/tracker_web/vectorize_map.py /path/to/map_full.png`
+using the map credited in the notices.
+
+Cinder Chambers spider shop room 187 uses the piece at `(3888, 2024)`.
+Room 191 uses the piece at `(3888, 2216)`. The Cinder Key,
+Vitality Fragment 1, and Ivory Bug 2 checks share that room ID.
+
+The palette uses shared CSS variables for map pins, legend swatches, and the
+check list. The loopback client validates and saves color overrides to
+`momodora-map/palette.json` in the Archipelago user data folder. The settings
+survive the tracker opening on a new port.

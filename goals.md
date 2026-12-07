@@ -16,6 +16,12 @@
 
 - **Verify colored toasts with live room events.** Use a multiworld room to check that remote sends and receipts display the server's item classification and player colors. Include a local find and an inventory restore to cover those toast paths. [Toast routing](python-client/archipelago_client.py#L118)
 
+## Tighter integration
+
+- **Investigate preserving the vanilla Fresh Spring Leaf interaction.** The standalone client reports the check on room entry when an early leaf grant has already set the pool flag. Upstream LiveSplit rewrites the shared flag based on player position so the spring interaction can trigger the check. Investigate whether the standalone client can preserve that interaction when the player already has the leaf. [Standalone check handling](python-client/gameplay.py#L180) [Upstream spring handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L666)
+- **Investigate bugged pickups at check locations.** Start with Soft Tissue and Cinder Key, which already have room-entry fallbacks. Reproduce cases where receiving the vanilla item early hides the pickup or sets its flag. Investigate whether the pickup can remain available until the player interacts with it, while preserving the granted item and preventing duplicate checks across reloads. [Current pickup fallbacks](python-client/gameplay.py#L174)
+- **Correct the native item pickup display.** Show the randomized reward in the in-game pickup message, including the recipient for remote items. Investigate whether LiveSplit's room-entry rewrite of pickup text can be adapted to the standalone client. [Upstream pickup text handling](../MomodoraArchipelagoRandomizer/Mod/Randomizer.cs#L233)
+
 ## Shop progress
 
 - **Implemented in `b456eac` and `8e583a1`.** Scouted stock prefixes **Archipelago Item** with **(P)**, **(U)**, **(T)**, or **(F)**. The second page shows **Purchase:** followed by the full classification, the item name, and the recipient for remote items. Temporary inventory tokens mark checked locations as sold out, including locations stocked by more than one merchant.

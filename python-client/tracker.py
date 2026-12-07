@@ -1,8 +1,11 @@
 """Read-only browser tracker backed by the connected Momodora slot."""
 import asyncio
+import json
+import re
 import pkgutil
 from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 
 from BaseClasses import CollectionState, MultiWorld
@@ -16,15 +19,13 @@ from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
 PLAYER = 1
 PARK = "Whiteleaf Memorial Park"
 GARDEN_SKIP = "Garden Key skip (Bakman Patch)"
-MAP_URL = (
-    "https://raw.githubusercontent.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/"
-    "a194b709fd57d96e2209f8adee627f797e65d1ab/images/maps/map_full.png"
-)
+PALETTE_KEYS = {"collected", "in", "out", "trick", "unknown"}
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/map.css": ("map.css", "text/css"),
     "/map.js": ("map.js", "text/javascript"),
     "/rooms.json": ("rooms.json", "application/json"),
+    "/map-pieces.json": ("map-pieces.json", "application/json"),
 }
 
 
@@ -103,7 +104,8 @@ class ProgressMap:
 
         async with self.start_lock:
             if self.runner is None:
-                app = web.Application()
+                app = web.Application(client_max_size=4096)
+                app.router.add_put("/palette.json", self.set_palette)
                 app.router.add_get("/{path:.*}", self.respond)
                 runner = web.AppRunner(app, access_log=None)
                 await runner.setup()
@@ -158,22 +160,63 @@ class ProgressMap:
             "checks": checks,
         }
 
-    async def respond(self, request):
+    def check_host(self, request):
         from aiohttp import web
 
         if request.headers.getall("Host", []) != [self.url.removeprefix("http://")]:
             raise web.HTTPForbidden(text="Open the map from the Momodora client.")
+
+    @staticmethod
+    def palette_path():
+        return Path(user_path("momodora-map", "palette.json"))
+
+    @staticmethod
+    def valid_palette(colors):
+        return (isinstance(colors, dict) and colors.keys() <= PALETTE_KEYS
+                and all(isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+                        for color in colors.values()))
+
+    async def set_palette(self, request):
+        from aiohttp import web
+
+        self.check_host(request)
+        if request.headers.get("Origin") != self.url:
+            raise web.HTTPForbidden()
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            colors = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Invalid palette JSON.")
+        if not self.valid_palette(colors):
+            raise web.HTTPBadRequest(text="Invalid check colors.")
+        path = self.palette_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+        try:
+            temporary.write_text(json.dumps(colors), encoding="utf-8")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return web.json_response(colors, headers={"Cache-Control": "no-store"})
+
+    async def respond(self, request):
+        from aiohttp import web
+
+        self.check_host(request)
         headers = {
             "Cache-Control": "no-store",
             "Cross-Origin-Resource-Policy": "same-origin",
         }
+        if request.path == "/palette.json":
+            try:
+                colors = json.loads(self.palette_path().read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                colors = {}
+            return web.json_response(colors if self.valid_palette(colors) else {}, headers=headers)
         if request.path == "/state.json":
             return web.json_response(self.snapshot(), headers=headers)
-        if request.path == "/room-map.png":
-            local_image = Path(user_path("momodora-map", "map_full.png"))
-            if local_image.is_file():
-                return web.FileResponse(local_image, headers=headers)
-            raise web.HTTPFound(MAP_URL, headers={"Referrer-Policy": "no-referrer"})
         if request.path not in ASSETS:
             raise web.HTTPNotFound()
         name, content_type = ASSETS[request.path]

@@ -38,6 +38,8 @@ changes. You can load a different save or start fresh while connected. The clien
 
 At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
 key flags for randomized keys the slot has yet to receive.
+After trading the Hazel Badge to Eri, inventory sync keeps it consumed while
+the loaded save records the trade.
 
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
@@ -53,6 +55,13 @@ excess vanilla rewards.
 If you receive Fresh Spring Leaf before visiting the pool, entering the spring
 room with inventory sync enabled clears the check when the leaf grant has
 already set the pool's flag.
+
+If an early Cinder Key grant has set the key's pickup flag, entering the
+pickup room with inventory sync enabled also clears the pending check.
+
+If you receive Soft Tissue early, visit its Forlorn Monastery pickup room
+with the item and inventory sync enabled. The client reports the check
+automatically even if the vanilla pickup is hidden.
 
 The first observed player-form change sends **Meow :3** to Archipelago chat once per connected world during the client session. It also displays the message in-game when toasts are enabled.
 
@@ -124,17 +133,23 @@ the game's loopback endpoint at `127.0.0.1:43808`.
 Connect the **Archipelago Momodora Client** to your slot and select **Open Map**
 or type `/map`. The client opens a browser tab on loopback. The map uses the
 connected slot's check list, received items, and options without a tracker YAML.
-Use the zoom controls to inspect rooms. Select a dot to read the check and its
+Use the zoom controls to inspect the map. Select a dot to read the check and its
 logic status, or select a check in the list to move the map to its pin. The
 region and **Show missing only** filters apply to both views. Newly confirmed
-checks flash on the map.
+checks flash on the map. Shared shop stock has a pin at each merchant and one
+entry in the check list. Buying it at any merchant marks all of its pins as
+collected.
 
-The browser loads Sassyvania’s full room map. To use it offline, save the
-[pinned map PNG](https://raw.githubusercontent.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/a194b709fd57d96e2209f8adee627f797e65d1ab/images/maps/map_full.png)
-as `momodora-map/map_full.png` under the Archipelago user data directory,
-alongside the `worlds` folder.
+The full vector map is bundled and works offline. Enable **Inspect pieces**
+to see the grid and known game room IDs. Click a piece to hide it or click
+its dashed outline to show it again. **Restore pieces** brings them all back.
 
 The map marks remaining checks in or out of logic after slot inventory syncs. The movement-exploit marker currently covers the
 Bakman Patch Garden Key skip. With Hard Mode enabled, a check can be both in
 logic and dependent on that movement exploit. The tracker follows the slot's
 inventory even when the game is closed.
+
+Expand **Check colors** to preview and save your own palette, or use
+**Restore defaults** to reset it. The default gray, green, red, blue, and gold
+markers each have a distinct shape, and the check list displays the status
+in text. Saved colors carry over when you reopen the map.

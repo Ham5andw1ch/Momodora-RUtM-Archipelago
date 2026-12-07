@@ -1,5 +1,7 @@
 const map = document.querySelector("#map");
-const mapImage = document.querySelector("#map-image");
+const mapPieces = document.querySelector("#map-pieces");
+const inspectPieces = document.querySelector("#inspect-pieces");
+const restorePieces = document.querySelector("#restore-pieces");
 const viewport = document.querySelector(".map-scroll");
 const markers = document.querySelector("#markers");
 const list = document.querySelector("#checks");
@@ -10,10 +12,14 @@ const progress = document.querySelector("#progress");
 const mapError = document.querySelector("#map-error");
 const mapWidth = 4960;
 const mapHeight = 2480;
+const pieceSize = 64;
+const bellColor = "#feaa2c";
+const bellTops = new Map();
 const highlighted = new Map();
 const dots = new Map();
 const rows = new Map();
-let positions = {};
+let roomPieces = {};
+let sourceRooms = {};
 let snapshot;
 let lastSnapshot;
 let selected;
@@ -24,6 +30,50 @@ function element(tag, text, className) {
   node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function svgElement(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+function renderPieces({colors, pieces}) {
+  const bellColorIndex = colors.indexOf(bellColor);
+  bellTops.clear();
+  const knownRooms = new Map(Object.entries(roomPieces).map(([room, origin]) => [origin.join(","), room]));
+  const fragment = document.createDocumentFragment();
+  for (const [left, top, rectangles] of pieces) {
+    const room = knownRooms.get(`${left},${top}`);
+    const piece = svgElement("g", {class: "piece", transform: `translate(${left} ${top})`});
+    const bell = rectangles.find(([color]) => color === bellColorIndex);
+    if (bell && room !== undefined) bellTops.set(room, top + bell[2]);
+    const label = room === undefined ? `Map piece at ${left}, ${top}` : `Room ${room}`;
+    const description = bell ? `${label}, save bell` : label;
+    piece.dataset.description = description;
+    const art = svgElement("g", {class: "piece-art"});
+    for (const [color, x, y, width, height] of rectangles) {
+      art.append(svgElement("rect", {x, y, width, height, fill: colors[color]}));
+    }
+    const boundary = svgElement("rect", {class: "piece-boundary", width: pieceSize, height: pieceSize});
+    const title = svgElement("title", {});
+    title.textContent = description;
+    boundary.append(title);
+    piece.append(art, boundary);
+    if (room !== undefined) {
+      const label = svgElement("text", {class: "piece-label", x: pieceSize / 2, y: 22});
+      label.textContent = room;
+      piece.append(label);
+    }
+    fragment.append(piece);
+  }
+  mapPieces.replaceChildren(fragment);
+}
+
+function togglePiece(piece) {
+  const hidden = piece.classList.toggle("is-hidden");
+  piece.setAttribute("aria-pressed", String(!hidden));
+  restorePieces.disabled = !mapPieces.querySelector(".is-hidden");
 }
 
 function checkState(check) {
@@ -54,13 +104,17 @@ function selectCheck(check, fromMap) {
     row?.focus({preventScroll: true});
     if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 3;
   } else {
-    const dot = dots.get(selected);
+    const dot = dots.get(selected)?.values().next().value;
     if (dot) {
       viewport.scrollLeft = dot.parentElement.offsetLeft - viewport.clientWidth / 2;
       viewport.scrollTop = dot.parentElement.offsetTop - viewport.clientHeight / 2;
       dot.focus({preventScroll: true});
     }
   }
+}
+
+function mappedRooms(check) {
+  return [sourceRooms[check.source]].flat().filter(room => roomPieces[room]);
 }
 
 function renderChecks() {
@@ -76,14 +130,12 @@ function renderChecks() {
     (!regionFilter.value || check.region === regionFilter.value) && (!missingOnly.checked || !check.collected));
   const groups = new Map();
   for (const check of visible) {
-    const position = positions[check.source];
-    if (position) {
-      const [x, y, room] = position;
-      if (!groups.has(room)) groups.set(room, {x, y, checks: []});
-      groups.get(room).checks.push(check);
+    for (const room of mappedRooms(check)) {
+      if (!groups.has(room)) groups.set(room, []);
+      groups.get(room).push(check);
     }
   }
-  const focusId = document.activeElement?.dataset.checkId;
+  const focusData = document.activeElement?.dataset;
   const focusOnMap = markers.contains(document.activeElement);
   const focusInList = list.contains(document.activeElement);
   const scroll = list.scrollTop;
@@ -91,22 +143,28 @@ function renderChecks() {
   rows.clear();
   markers.replaceChildren();
   list.replaceChildren();
-  for (const {x, y, checks: roomChecks} of groups.values()) {
+  for (const [room, roomChecks] of groups) {
+    const [left, top] = roomPieces[room];
     const cluster = element("div", "", "cluster");
-    cluster.style.left = `${100 * x / mapWidth}%`;
-    cluster.style.top = `${100 * y / mapHeight}%`;
+    const bellTop = bellTops.get(String(room));
+    cluster.classList.toggle("above-bell", bellTop !== undefined);
+    cluster.style.left = `${100 * (left + pieceSize / 2) / mapWidth}%`;
+    cluster.style.top = `${100 * (bellTop ?? (top + pieceSize / 2)) / mapHeight}%`;
     for (const check of roomChecks) {
       const [style, label] = checkState(check);
       const dot = element("button", "", `marker ${style}`);
       dot.type = "button";
       dot.dataset.checkId = check.id;
-      dot.title = `${check.name} · ${label}`;
+      dot.dataset.room = String(room);
+      const shared = mappedRooms(check).length > 1 ? " · Shared shop check" : "";
+      dot.title = `${check.name} · Room ${room} · ${label}${shared}`;
       dot.setAttribute("aria-label", dot.title);
       dot.setAttribute("aria-pressed", String(check.id === selected));
       if (highlighted.has(check.id)) dot.classList.add("recent");
       dot.addEventListener("click", () => selectCheck(check, true));
       cluster.append(dot);
-      dots.set(check.id, dot);
+      if (!dots.has(check.id)) dots.set(check.id, new Map());
+      dots.get(check.id).set(String(room), dot);
     }
     markers.append(cluster);
   }
@@ -118,8 +176,10 @@ function renderChecks() {
     name.dataset.checkId = check.id;
     name.setAttribute("aria-pressed", String(check.id === selected));
     name.addEventListener("click", () => selectCheck(check, false));
-    const position = positions[check.source];
-    const roomLabel = position ? `room ${position[2]}` : "No map pin";
+    const rooms = mappedRooms(check);
+    let roomLabel = "No map pin";
+    if (rooms.length === 1) roomLabel = `room ${rooms[0]}`;
+    if (rooms.length > 1) roomLabel = `shared shop check · rooms ${rooms.join(", ")}`;
     row.append(name, element("span", `${check.region} · ${roomLabel}`, "check-room"),
       element("span", label, `check-state ${style}`));
     if (highlighted.has(check.id)) row.classList.add("recent");
@@ -128,8 +188,8 @@ function renderChecks() {
   }
   if (!list.childElementCount) list.append(element("li", "No checks to show."));
   list.scrollTop = scroll;
-  if (focusOnMap) dots.get(Number(focusId))?.focus({preventScroll: true});
-  if (focusInList) rows.get(Number(focusId))?.focus({preventScroll: true});
+  if (focusOnMap) dots.get(Number(focusData.checkId))?.get(focusData.room)?.focus({preventScroll: true});
+  if (focusInList) rows.get(Number(focusData.checkId))?.focus({preventScroll: true});
 }
 
 function render() {
@@ -177,24 +237,118 @@ async function refresh() {
   }
 }
 
-function showMapError() {
-  mapError.hidden = false;
-  viewport.hidden = true;
-}
-
-mapImage.addEventListener("error", showMapError);
-if (mapImage.complete && !mapImage.naturalWidth) showMapError();
+inspectPieces.addEventListener("change", () => {
+  const inspecting = inspectPieces.checked;
+  mapPieces.classList.toggle("inspecting", inspecting);
+  for (const piece of mapPieces.children) {
+    if (inspecting) {
+      piece.setAttribute("tabindex", "0");
+      piece.setAttribute("role", "button");
+      piece.setAttribute("aria-label", piece.dataset.description);
+      piece.setAttribute("aria-pressed", String(!piece.classList.contains("is-hidden")));
+    } else {
+      for (const name of ["tabindex", "role", "aria-label", "aria-pressed"]) piece.removeAttribute(name);
+    }
+  }
+});
+mapPieces.addEventListener("click", event => {
+  const piece = event.target.closest(".piece");
+  if (inspectPieces.checked && piece) togglePiece(piece);
+});
+mapPieces.addEventListener("keydown", event => {
+  if (inspectPieces.checked && ["Enter", " "].includes(event.key) && event.target.matches(".piece")) {
+    event.preventDefault();
+    togglePiece(event.target);
+  }
+});
+restorePieces.addEventListener("click", () => {
+  for (const piece of mapPieces.querySelectorAll(".is-hidden")) togglePiece(piece);
+  inspectPieces.focus();
+});
 document.querySelector("#zoom-out").addEventListener("click", () => setZoom(zoom / 1.5));
 document.querySelector("#fit").addEventListener("click", () => setZoom(1, false));
 document.querySelector("#zoom-in").addEventListener("click", () => setZoom(zoom * 1.5));
 missingOnly.addEventListener("change", renderChecks);
 regionFilter.addEventListener("change", renderChecks);
 setZoom(1, false);
-fetch("/rooms.json")
+async function loadMapData(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`Map data unavailable: ${path}`);
+  return response.json();
+}
+
+inspectPieces.disabled = true;
+Promise.all([loadMapData("/rooms.json"), loadMapData("/map-pieces.json")])
+  .then(([{rooms, sources}, pieces]) => {
+    roomPieces = rooms;
+    sourceRooms = sources;
+    renderPieces(pieces);
+    inspectPieces.disabled = false;
+    renderChecks();
+  })
+  .catch(() => { mapError.hidden = false; mapError.textContent = "Map layout unavailable."; });
+refresh();
+
+const palette = document.querySelector("#palette");
+const paletteInputs = [...palette.querySelectorAll('input[type="color"]')];
+const paletteButtons = [...palette.querySelectorAll("button")];
+const paletteStatus = document.querySelector("#palette-status");
+const rootStyle = document.documentElement.style;
+const defaultStyles = getComputedStyle(document.documentElement);
+const defaultColors = Object.fromEntries(paletteInputs.map(input => [
+  input.name, defaultStyles.getPropertyValue(`--check-${input.name}`).trim(),
+]));
+
+function applyPalette(colors) {
+  for (const input of paletteInputs) {
+    input.value = colors[input.name] ?? defaultColors[input.name];
+    rootStyle.setProperty(`--check-${input.name}`, input.value);
+  }
+}
+
+async function savePalette(colors, message) {
+  for (const button of paletteButtons) button.disabled = true;
+  paletteStatus.textContent = "Saving…";
+  try {
+    const response = await fetch("/palette.json", {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(colors),
+    });
+    if (!response.ok) throw new Error("Palette write failed");
+    paletteStatus.textContent = message;
+  } catch {
+    paletteStatus.textContent = "Could not save colors. Try again.";
+  } finally {
+    for (const button of paletteButtons) button.disabled = false;
+  }
+}
+
+applyPalette({});
+for (const input of paletteInputs) {
+  input.disabled = true;
+  input.addEventListener("input", () => {
+    rootStyle.setProperty(`--check-${input.name}`, input.value);
+    paletteStatus.textContent = "";
+  });
+}
+for (const button of paletteButtons) button.disabled = true;
+fetch("/palette.json")
   .then(response => {
-    if (!response.ok) throw new Error("Room coordinates unavailable");
+    if (!response.ok) throw new Error("Palette unavailable");
     return response.json();
   })
-  .then(data => { positions = data; renderChecks(); })
-  .catch(() => { mapError.hidden = false; mapError.textContent = "Room coordinates unavailable."; });
-refresh();
+  .then(applyPalette)
+  .catch(() => { paletteStatus.textContent = "Could not load saved colors."; })
+  .finally(() => {
+    for (const control of [...paletteInputs, ...paletteButtons]) control.disabled = false;
+  });
+palette.addEventListener("submit", event => {
+  event.preventDefault();
+  const colors = Object.fromEntries(paletteInputs.map(input => [input.name, input.value]));
+  savePalette(colors, "Colors saved.");
+});
+document.querySelector("#reset-palette").addEventListener("click", () => {
+  applyPalette({});
+  savePalette({}, "Default colors restored.");
+});

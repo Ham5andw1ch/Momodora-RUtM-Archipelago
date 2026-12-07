@@ -14,6 +14,10 @@ FINAL_BOSS_ROOM = 232
 FINAL_BOSS_LOCATION = 83
 FRESH_SPRING_LEAF = 43
 FRESH_SPRING_LEAF_LOCATION = 28
+CINDER_KEY_ITEM = 49
+CINDER_KEY_LOCATION = 5
+SOFT_TISSUE_ITEM = 36
+SOFT_TISSUE_LOCATION = 27
 FIRST_BELLFLOWER = 0
 LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
 SHOP_TOKENS = (19, 20, 29, 30)
@@ -135,6 +139,7 @@ class Gameplay:
             sample = Snapshot.parse(await game.request("gameplay"))
             if ctx.sync_inventory:
                 self.field_checks(sample)
+                await self.soft_tissue_check(game, sample)
                 await self.shop_checks(game, sample)
             else:
                 await self.bellflower(game, sample)
@@ -167,12 +172,18 @@ class Gameplay:
             self.report(f"Detected {LOCATION_NAMES[source]}. Sending its location check.")
 
     def field_checks(self, sample):
-        # Receiving the leaf can set the spring's flag before the player visits it.
-        spring = FRESH_SPRING_LEAF_LOCATION
-        if (spring in sample.room_sources and spring in sample.sources and
-                self.ctx.base_offset + spring in self.ctx.missing_locations and
-                FRESH_SPRING_LEAF in self.ctx.earned_items()):
-            self.queue_check(spring)
+        # The bridge never sets this flag when granting Soft Tissue. A pickup
+        # made while sync was paused can be reported upon returning to its room.
+        if SOFT_TISSUE_LOCATION in sample.room_sources and SOFT_TISSUE_LOCATION in sample.sources:
+            self.queue_check(SOFT_TISSUE_LOCATION)
+
+        # These grants can set the pickup flag before the player visits its room.
+        for source, item in ((FRESH_SPRING_LEAF_LOCATION, FRESH_SPRING_LEAF),
+                             (CINDER_KEY_LOCATION, CINDER_KEY_ITEM)):
+            if (source in sample.room_sources and source in sample.sources and
+                    self.ctx.base_offset + source in self.ctx.missing_locations and
+                    item in (self.ctx.earned_items() or ())):
+                self.queue_check(source)
 
         prior = self.previous
         if not prior or sample.saves < prior.saves or sample.deaths != prior.deaths:
@@ -180,6 +191,23 @@ class Gameplay:
         newly_set = (sample.sources - prior.sources) & (sample.room_sources | prior.room_sources)
         for source in sorted(newly_set):
             self.queue_check(source)
+
+    async def soft_tissue_check(self, game, sample):
+        ctx = self.ctx
+        source = SOFT_TISSUE_LOCATION
+        location = ctx.base_offset + source
+        if (source not in sample.room_sources or location not in ctx.missing_locations or
+                location in self.pending_checks or SOFT_TISSUE_ITEM not in (ctx.earned_items() or ())):
+            return
+
+        # An early grant suppresses the vanilla pickup while the item is held.
+        for command in ("inventory", "equipment"):
+            items = await game.request(command)
+            if any(int(float(item)) == SOFT_TISSUE_ITEM for item in items.split(",") if item):
+                if (int(await game.request("room")) == sample.room and ctx.sync_inventory and
+                        ctx.room_scope() == self.scope):
+                    self.queue_check(source)
+                return
 
     async def restore_shop(self):
         async with open_game() as game:

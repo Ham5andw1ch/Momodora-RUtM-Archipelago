@@ -3,6 +3,11 @@
   font: 16px system-ui, sans-serif;
   background: #181520;
   color: #f5ecf4;
+  --check-collected: #a0a0a0;
+  --check-in: #64ff64;
+  --check-out: #ff5555;
+  --check-trick: #59b8ff;
+  --check-unknown: #f5dd9d;
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -13,36 +18,61 @@ h2 { margin: 0 0 .75rem; font: 1.5rem Georgia, serif; }
 p { margin: .5rem 0; color: #d0bdd1; }
 #progress { font-weight: 650; }
 .legend { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; margin: 1rem 0; }
-.legend span::before, .check-state::before {
-  content: ""; display: inline-block; width: .65rem; height: .65rem; border-radius: 50%;
-  margin-inline-end: .45rem; background: var(--marker);
+.legend span::before, .check-state::before, .marker::before {
+  content: ""; display: inline-block; width: .65rem; height: .65rem;
+  background: var(--marker); border-radius: var(--marker-radius, 0);
+  clip-path: var(--marker-shape, none);
 }
-.collected { --marker: #a5a4c1; }
-.in { --marker: #88d9ae; }
-.out { --marker: #ec9db0; }
-.trick { --marker: #fbd185; }
-.unknown { --marker: #c2b1c5; }
+.legend span::before, .check-state::before { margin-inline-end: .45rem; }
+.bell { --marker: #feaa2c; }
+.collected { --marker: var(--check-collected); --marker-radius: 50%; }
+.in { --marker: var(--check-in); --marker-shape: polygon(50% 0, 100% 100%, 0 100%); }
+.out { --marker: var(--check-out); --marker-shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.trick { --marker: var(--check-trick); }
+.unknown { --marker: var(--check-unknown); --marker-shape: polygon(0 32%, 32% 32%, 32% 0, 68% 0, 68% 32%, 100% 32%, 100% 68%, 68% 68%, 68% 100%, 32% 100%, 32% 68%, 0 68%); }
+.palette { margin: 0 0 .8rem; }
+.palette summary { cursor: pointer; width: fit-content; }
+.palette form { display: flex; flex-wrap: wrap; gap: .55rem 1rem; align-items: center; margin-top: .6rem; }
+.palette label { display: inline-flex; align-items: center; gap: .35rem; font-size: .9rem; }
+.palette input { width: 2rem; height: 1.6rem; padding: 0; cursor: pointer; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: 1rem; }
 .map-panel, .checks { min-width: 0; border: 1px solid #53445a; border-radius: .8rem; background: #211b2a; }
 .map-panel { align-self: start; overflow: hidden; }
 .map-controls { display: flex; gap: .4rem; padding: .65rem; }
-.map-controls button, select {
+.map-controls button, .palette button, select {
   padding: .3rem .6rem; border: 1px solid #775c7d; border-radius: .35rem;
   background: #30243a; color: inherit; font: inherit;
 }
-.map-controls button:not(:disabled) { cursor: pointer; }
+.map-controls button:not(:disabled), .palette button:not(:disabled) { cursor: pointer; }
 .map-controls button:disabled { opacity: .55; }
 .map-scroll { overflow: auto; max-height: 70vh; background: #101010; }
-#map { position: relative; width: 100%; aspect-ratio: 2 / 1; }
-#map-image { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+#map { position: relative; width: 100%; aspect-ratio: 2 / 1; background: #0e0e0e; }
+#map-pieces { position: absolute; inset: 0; width: 100%; height: 100%; }
+.piece-art { shape-rendering: crispEdges; }
+.piece.is-hidden .piece-art { display: none; }
+.piece-boundary, .piece-label { display: none; }
+.inspecting .piece-boundary {
+  display: block; fill: transparent; stroke: #8296b0; stroke-width: 1;
+  vector-effect: non-scaling-stroke; cursor: pointer;
+}
+.inspecting .piece:hover .piece-boundary, .inspecting .piece:focus-visible .piece-boundary {
+  stroke: #fff; stroke-width: 2;
+}
+.inspecting .is-hidden .piece-boundary { stroke-dasharray: 3 3; }
+.inspecting .piece-label {
+  display: block; fill: #fff; font: bold 28px system-ui, sans-serif; text-anchor: middle;
+  paint-order: stroke; stroke: #101010; stroke-width: 5px; pointer-events: none;
+}
 #markers { position: absolute; inset: 0; pointer-events: none; }
 .cluster {
   position: absolute; transform: translate(-50%, -50%);
   display: flex; gap: 1px; pointer-events: auto;
 }
+.cluster.above-bell { transform: translate(-50%, -100%); }
+.inspecting ~ #markers .cluster { pointer-events: none; }
 .marker {
-  background: var(--marker); width: .66rem; height: .66rem; padding: 0;
-  border: 1px solid #15101c; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; width: .82rem; height: .82rem; padding: 0;
+  background: #15101c; border: 0; border-radius: 2px; cursor: pointer;
 }
 .marker:hover, .marker:focus-visible, .marker[aria-pressed="true"] {
   outline: 2px solid white; z-index: 1;

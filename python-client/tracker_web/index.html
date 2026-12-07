@@ -17,18 +17,34 @@
     <span class="collected">Collected</span><span class="in">In logic</span>
     <span class="out">Out of logic</span><span class="trick">Movement exploit</span>
     <span class="unknown">Logic unavailable</span>
+    <span class="bell">Save bell</span>
   </div>
+  <details class="palette">
+    <summary>Check colors</summary>
+    <form id="palette">
+      <label>Collected <input type="color" name="collected"></label>
+      <label>In logic <input type="color" name="in"></label>
+      <label>Out of logic <input type="color" name="out"></label>
+      <label>Movement exploit <input type="color" name="trick"></label>
+      <label>Logic unavailable <input type="color" name="unknown"></label>
+      <button type="submit">Save colors</button>
+      <button id="reset-palette" type="button">Restore defaults</button>
+      <span id="palette-status" role="status"></span>
+    </form>
+  </details>
   <div class="layout">
     <section class="map-panel" aria-label="Room map">
       <div class="map-controls">
         <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
         <button id="fit" type="button">Fit map</button>
         <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+        <label><input id="inspect-pieces" type="checkbox"> Inspect pieces</label>
+        <button id="restore-pieces" type="button" disabled>Restore pieces</button>
       </div>
-      <p id="map-error" role="status" hidden>Map image unavailable. The live check list is still available.</p>
+      <p id="map-error" role="status" hidden></p>
       <div class="map-scroll" tabindex="0" aria-label="Scrollable room map">
         <div id="map">
-          <img id="map-image" src="/room-map.png" alt="Momodora world map showing the connected rooms" referrerpolicy="no-referrer" draggable="false">
+          <svg id="map-pieces" viewBox="0 0 4960 2480" aria-label="Momodora room map"></svg>
           <div id="markers"></div>
         </div>
       </div>
