@@ -155,7 +155,8 @@ version and waits for confirmation.
 
 The gameplay watcher formats native pickup labels from the same scout data
 as the full shop prompt and submits them with `pickup-labels` before checking
-new pickup flags. It uses the current room’s unchecked field sources and
+new pickup flags. Labels remain loaded through the pickup animation. The
+watcher uses the current room’s unchecked field sources and
 clears its labels after leaving those rooms, disconnecting, or pausing sync.
 Pickup text bridge errors are reported independently of location checks.
 

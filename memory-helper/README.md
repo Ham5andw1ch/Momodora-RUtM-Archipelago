@@ -47,8 +47,11 @@ pickup dialogue through the upstream source-to-string map and checks each
 English dialogue key against the loaded language table before writing. It replaces a
 GameMaker string reference only when one uncollected source in the current
 room uses that entry. The bridge retains the original references and restores
-them when the client clears or replaces the room’s labels. Use room `-1` with
-no labels to clear them regardless of room. Writes wait for conversation to
+them when the client clears the labels or enters a different room. Labels stay
+loaded after the pickup flag changes so a delayed popup can still read them.
+For randomized Vitality Fragment popups, the bridge also clears the separate
+HP increase line and restores it with the original pickup text. Use room
+`-1` with no labels to clear them regardless of room. Writes wait for conversation to
 close.
 
 The `shop-set SOURCE EXPECTED REPLACEMENT [LABEL]` request accepts a

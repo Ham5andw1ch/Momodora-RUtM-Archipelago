@@ -82,7 +82,7 @@ class Gameplay:
         self.goal_sent = False
         self.meow_sent = False
         self.last_error = None
-        self.pickup_labels_active = False
+        self.pickup_label_room = None
         self.pickup_label_error = None
         self.shop_room = None
         self.shop_stock = {}
@@ -174,7 +174,7 @@ class Gameplay:
                 self.previous = None
             self.pickup = None
             self.shop_dialogue_checks.clear()
-            if self.pickup_labels_active:
+            if self.pickup_label_room is not None:
                 async with open_game() as game:
                     await self.update_pickup_labels(game)
             if self.shop_stock and not self.save_sync:
@@ -222,7 +222,7 @@ class Gameplay:
                     await munny.observe_save(game, sample, saved_at_bell)
             if ctx.sync_inventory and not rollback and sample.health > 0:
                 await self.update_pickup_labels(game, sample)
-            elif self.pickup_labels_active:
+            elif self.pickup_label_room is not None:
                 await self.update_pickup_labels(game)
             if rollback:
                 self.discard_unsaved()
@@ -362,10 +362,9 @@ class Gameplay:
                     _, label = placement
                     encoded = b64encode(native_text(f"Got {label}", SHOP_DESCRIPTION_BYTES)).decode("ascii")
                     entries.append(f"{source}:{encoded}")
-        if not entries and not self.pickup_labels_active:
-            return
         room = sample.room if sample is not None else -1
-        self.pickup_labels_active |= bool(entries)
+        if not entries and self.pickup_label_room in (None, room):
+            return
         try:
             response = await game.request(" ".join(["pickup-labels", str(room), *entries]))
         except BridgeError as error:
@@ -374,8 +373,8 @@ class Gameplay:
                 self.pickup_label_error = str(error)
         else:
             self.pickup_label_error = None
-            if response == "True" and not entries:
-                self.pickup_labels_active = False
+            if response == "True":
+                self.pickup_label_room = room if entries else None
 
     def shop_label(self, source):
         title = "Archipelago Item"

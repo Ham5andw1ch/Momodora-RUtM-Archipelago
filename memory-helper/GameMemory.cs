@@ -293,6 +293,7 @@ namespace Momodora.Memory
         }
 
         private static int pickupLabelProcess;
+        private static int pickupLabelRoom = -1;
         private static readonly Dictionary<int, MemoryChange> PickupLabels =
             new Dictionary<int, MemoryChange>();
 
@@ -313,6 +314,7 @@ namespace Momodora.Memory
             if (pickupLabelProcess != ProcessId)
             {
                 PickupLabels.Clear();
+                pickupLabelRoom = -1;
                 pickupLabelProcess = ProcessId;
             }
             if (labels.Count == 0 && PickupLabels.Count == 0)
@@ -334,6 +336,9 @@ namespace Momodora.Memory
                     if (available.Length == 1 && labels.TryGetValue(available[0], out var label))
                         desired.Add(group.Key, label);
                 }
+                // The game appends a separate HP line to its Vitality Fragment popup.
+                if (desired.ContainsKey(Sources107.VitalityPickupOffset))
+                    desired.Add(Sources107.VitalityHpSuffixOffset, new byte[0]);
             }
 
             foreach (var offset in PickupLabels.Keys.ToArray())
@@ -343,13 +348,15 @@ namespace Momodora.Memory
                 if (slot != change.Address || ReadInt32(slot + 12) != 1 ||
                     !Read(slot, 4).SequenceEqual(change.After))
                     PickupLabels.Remove(offset);
-                else if (!desired.ContainsKey(offset))
+                // The pickup flag can change before the game finishes opening its popup.
+                else if (room != pickupLabelRoom)
                 {
                     Write(slot, change.Before);
                     PickupLabels.Remove(offset);
                 }
             }
 
+            pickupLabelRoom = room;
             foreach (var entry in desired)
             {
                 var slot = PickupLabelSlot(entry.Key);

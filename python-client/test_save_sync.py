@@ -51,8 +51,8 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
     async def open_bridge(self):
         yield self.game
 
-    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40):
-        payload = f"25|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|0|0|{process}"
+    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40, room=25, room_sources="0"):
+        payload = f"{room}|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|{room_sources}|0|{process}"
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
@@ -73,6 +73,23 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.sync_inventory = False
         await self.poll()
         self.game.request.assert_any_await("pickup-labels -1")
+
+    async def test_native_pickup_text_stays_loaded_until_room_exit(self):
+        await self.poll(room=39, room_sources="39")
+        self.ctx.missing_locations.add(139)
+        self.ctx.locations_info[139] = SimpleNamespace(item=105, player=1, flags=1)
+        await self.poll(room=39, room_sources="39")
+        self.assertEqual(self.watcher.pickup_label_room, 39)
+
+        self.game.request.reset_mock()
+        await self.poll(room=39, room_sources="39", sources="39")
+        self.assertFalse(any(call.args[0].startswith("pickup-labels ")
+                             for call in self.game.request.await_args_list))
+        self.assertEqual(self.watcher.pickup_label_room, 39)
+
+        await self.poll(room=40, room_sources="", sources="39")
+        self.game.request.assert_any_await("pickup-labels 40")
+        self.assertIsNone(self.watcher.pickup_label_room)
 
     async def test_field_and_shop_checks_wait_for_bell_then_retry_until_acknowledged(self):
         await self.poll()
