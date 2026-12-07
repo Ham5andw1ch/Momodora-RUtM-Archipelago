@@ -8,7 +8,7 @@ import threading
 from urllib.parse import urlsplit
 import uuid
 
-from game import GAME, GameWatcher, game_status, managed_item_ids
+from game import GAME, GameWatcher, MunnySync, game_status, managed_item_ids
 class Room:
     def __init__(self, args):
         self.args = args
@@ -17,6 +17,7 @@ class Room:
         self.players = {0: "Archipelago"}
         self.base_offset = None
         self.team = None
+        self.munny = None
         self.history_ready = False
         self.history_probe = None
         self.world_settings = {}
@@ -32,6 +33,8 @@ class Room:
 
     async def handle(self, socket, packet):
         kind = packet["cmd"]
+        if self.munny:
+            self.munny.receive(kind, packet)
         if kind == "RoomInfo":
             await self.send(socket, "Connect", game=GAME, name=self.args.slot,
                             password=self.args.password, uuid=str(uuid.uuid4()),
@@ -48,7 +51,14 @@ class Room:
             self.update_players(packet)
             print("Connected. /help lists commands.")
             self.history_probe = "momo4_history_" + uuid.uuid4().hex
-            await self.send(socket, "Get", keys=[self.history_probe])
+            if self.munny:
+                self.munny.active = False
+
+            async def send_munny(messages):
+                await socket.send(json.dumps(messages))
+
+            self.munny = MunnySync(self.team, packet["slot"], send_munny)
+            await self.send(socket, "Get", keys=[self.history_probe, self.munny.key])
             await self.send(socket, "GetDataPackage", games=[GAME])
         elif kind == "RoomUpdate":
             self.update_players(packet)
@@ -146,7 +156,8 @@ async def play(args):
         room = Room(args)
         tasks = [asyncio.create_task(room.receive(socket)), asyncio.create_task(room.commands(socket, lines))]
         watcher = GameWatcher(room.earned_items, print, lambda: args.sync_inventory, room.item_name,
-                              managed_items=lambda: managed_item_ids(room.world_settings, room.locations))
+                              managed_items=lambda: managed_item_ids(room.world_settings, room.locations),
+                              munny_sync=lambda: room.munny)
         tasks.append(asyncio.create_task(watcher.run()))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

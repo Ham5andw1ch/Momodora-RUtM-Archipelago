@@ -122,10 +122,61 @@ async def reconcile_inventory(game, counts):
                 yield item, None
 
 
+class MunnySync:
+    """Synchronize one authenticated team's slot balance with a loaded game."""
+
+    def __init__(self, team, slot, send):
+        self.key = f"momo4_munny_{team}_{slot}"
+        self.send = send
+        self.active = True
+        self.balance = None
+        self.pending = None
+        self.retry_at = 0
+        self.deaths = None
+
+    def receive(self, command, packet):
+        if command == "Retrieved" and self.key in packet.get("keys", {}):
+            value = packet["keys"][self.key]
+            if value is None or (type(value) is int and 0 <= value <= 2**31 - 1):
+                self.balance = 0 if value is None else value
+        elif (command == "SetReply" and packet.get("key") == self.key
+              and self.pending is not None and packet.get("value") == self.pending):
+            self.balance = self.pending
+            self.pending = None
+
+    async def poll(self, game):
+        if not self.active or self.balance is None:
+            return
+        sample = await game.request("munny")
+        if not self.active:
+            return
+        if not sample:
+            self.deaths = None
+            return
+        balance, deaths = sample.split("|")
+        balance = int(balance)
+        if self.pending is not None:
+            if time.monotonic() >= self.retry_at:
+                await self.publish(self.pending)
+            return
+        if self.deaths != deaths and balance != self.balance:
+            if await game.request(f"restore-munny {balance} {deaths} {self.balance}") != "True":
+                return
+        elif balance != self.balance:
+            await self.publish(balance)
+        self.deaths = deaths
+
+    async def publish(self, balance):
+        self.pending = balance
+        self.retry_at = time.monotonic() + 3
+        await self.send([{"cmd": "Set", "key": self.key, "want_reply": True,
+                          "operations": [{"operation": "replace", "value": balance}]}])
+
+
 # Periodic inventory observation and history-gated reconciliation.
 class GameWatcher:
     def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None,
-                 on_restore=None, on_attach=None):
+                 on_restore=None, on_attach=None, munny_sync=None):
         self.earned_items = earned_items
         self.managed_items = managed_items or (lambda: ())
         self.report = report
@@ -148,6 +199,8 @@ class GameWatcher:
         self.last_trim_error = None
         self.on_restore = on_restore
         self.on_attach = on_attach
+        self.munny_sync = munny_sync or (lambda: None)
+        self.last_munny_error = None
         self.announced_deliveries = set()
 
     def note_deliveries(self, items):
@@ -160,6 +213,9 @@ class GameWatcher:
 
     def reset_inventory_tracking(self):
         self.loaded_on_previous_poll = False
+        munny = self.munny_sync()
+        if munny:
+            munny.deaths = None
         self.announced_deliveries.clear()
         self.last_trim_error = None
 
@@ -214,6 +270,20 @@ class GameWatcher:
                 settled = self.loaded_on_previous_poll
                 self.loaded_on_previous_poll = True
                 self.status("Momodora save loaded." if settled else "Waiting for the loaded save to settle.")
+                munny = self.munny_sync()
+                if munny:
+                    if settled and self.can_restore() and self.bridge_writable is True:
+                        try:
+                            await munny.poll(game)
+                        except BridgeError as error:
+                            munny.deaths = None
+                            if str(error) != self.last_munny_error:
+                                self.report(f"Munny sync waiting: {error}")
+                            self.last_munny_error = str(error)
+                        else:
+                            self.last_munny_error = None
+                    else:
+                        munny.deaths = None
                 earned = self.earned_items()
                 enabled = self.can_restore()
                 in_conversation = enabled and earned is not None and await game.request("conversation") == "True"

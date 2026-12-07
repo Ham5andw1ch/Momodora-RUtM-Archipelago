@@ -2,6 +2,10 @@
 
 This project connects Momodora: Reverie Under the Moonlight 1.07 to an Archipelago room. The Python side owns room state and gameplay policy; the C# side is the narrow Windows-process memory boundary. Start here, then follow the area guide that matches the work.
 
+Both clients use the game watcher to sync the live munny balance with room data
+storage. The server stores one balance per team and slot. The memory bridge
+reads the live balance and restores it when a save loads or the player respawns.
+
 ## Runtime flow
 
 ```mermaid

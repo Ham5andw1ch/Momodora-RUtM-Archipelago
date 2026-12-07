@@ -183,3 +183,62 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         initializer = bridge.split("ItemIds = new HashSet<int> {")[1].split("};")[0]
         bridge_items = {int(item) for item in re.findall(r"\d+", initializer)}
         self.assertEqual(bridge_items, ap_items - {game.FINAL_BOSS_CLEAR})
+
+
+class MunnySyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restore_updates_and_rollback(self):
+        from unittest.mock import AsyncMock
+
+        send = AsyncMock()
+        sync = game.MunnySync(1, 2, send)
+        bridge = AsyncMock()
+        await sync.poll(bridge)
+        bridge.request.assert_not_awaited()
+
+        sync.receive("Retrieved", {"keys": {sync.key: 75}})
+        bridge.request.side_effect = ["10|0", "False", "15|0", "True", "80|0"]
+        await sync.poll(bridge)
+        self.assertIsNone(sync.deaths)
+        await sync.poll(bridge)
+        bridge.request.assert_awaited_with("restore-munny 15 0 75")
+        await sync.poll(bridge)
+        send.assert_awaited_once_with([{"cmd": "Set", "key": "momo4_munny_1_2", "want_reply": True,
+                                       "operations": [{"operation": "replace", "value": 80}]}])
+
+        bridge.request.side_effect = ["75|1", "75|1", "True", "60|1", "", "75|1", "True"]
+        await sync.poll(bridge)
+        send.assert_awaited_once()
+        sync.receive("SetReply", {"key": sync.key, "value": 80})
+        await sync.poll(bridge)
+        bridge.request.assert_awaited_with("restore-munny 75 1 80")
+
+        await sync.poll(bridge)
+        sync.receive("SetReply", {"key": sync.key, "value": 60})
+        await sync.poll(bridge)
+        await sync.poll(bridge)
+        bridge.request.assert_awaited_with("restore-munny 75 1 60")
+
+    async def test_missing_key_restores_zero_before_publishing_pickups(self):
+        from unittest.mock import AsyncMock
+
+        send = AsyncMock()
+        sync = game.MunnySync(0, 1, send)
+        bridge = AsyncMock()
+        bridge.request.side_effect = ["125|0", "True", "5|0", "5|0", "5|0"]
+        sync.receive("Retrieved", {"keys": {sync.key: None}})
+        await sync.poll(bridge)
+        bridge.request.assert_awaited_with("restore-munny 125 0 0")
+        send.assert_not_awaited()
+
+        await sync.poll(bridge)
+        with patch.object(game.time, "monotonic", return_value=sync.retry_at):
+            await sync.poll(bridge)
+        self.assertEqual(send.await_count, 2)
+        self.assertEqual(send.await_args_list[0], send.await_args_list[1])
+        self.assertEqual(send.await_args.args[0][0]["operations"],
+                         [{"operation": "replace", "value": 5}])
+
+        sync.receive("SetReply", {"key": sync.key, "value": 5})
+        await sync.poll(bridge)
+        self.assertEqual(sync.balance, 5)
+        self.assertEqual(send.await_count, 2)

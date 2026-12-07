@@ -181,6 +181,7 @@ internal static class MemoryHost
             case "room": return game.Room.ToString();
             case "gameplay": return game.ObserveGameplay();
             case "shop-stock": return game.ObserveShopStock();
+            case "munny": return game.ObserveMunny();
             case "saves": return game.SaveCount.ToString("R");
             case "deaths": return game.DeathCount.ToString("R");
             case "equipment": return string.Join(",", game.ReadEquipment().Select(item => item.ToString("R")));
@@ -188,6 +189,11 @@ internal static class MemoryHost
         }
 
         var fields = request.Split(' ');
+        if (fields.Length == 4 && fields[0] == "restore-munny" &&
+            int.TryParse(fields[1], out var expectedMunny) &&
+            double.TryParse(fields[2], out var deaths) && int.TryParse(fields[3], out var munny))
+            return game.RestoreMunny(expectedMunny, deaths, munny).ToString();
+
         if ((fields.Length == 4 || fields.Length == 5) && fields[0] == "shop-set" &&
             int.TryParse(fields[1], out var source) &&
             double.TryParse(fields[2], out var expected) && double.TryParse(fields[3], out var replacement))

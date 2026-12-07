@@ -7,7 +7,7 @@ from uuid import uuid4
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
 from NetUtils import RawJSONtoTextParser
 
-from .game import GAME, GameWatcher, game_status, inventory_log, managed_item_ids, open_game
+from .game import GAME, GameWatcher, MunnySync, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
 from .Items import get_all_items
 from .toasts import send_toast
@@ -92,6 +92,7 @@ class MomodoraContext(CommonContext):
         self.sync_inventory = True
         self.history_length = 0
         self.history_probe = None
+        self.munny = None
         self.world_settings = {}
         self.toasts_enabled = True
         self.toast_parser = RawJSONtoTextParser(self)
@@ -179,8 +180,9 @@ class MomodoraContext(CommonContext):
             if locations:
                 await self.send_msgs([{"cmd": "LocationScouts", "locations": locations, "create_as_hint": 0}])
 
-    async def probe_item_history(self, key):
-        await self.send_msgs([{"cmd": "Get", "keys": [key]}])
+    async def probe_room_state(self, key, munny):
+        if munny.active:
+            await self.send_msgs([{"cmd": "Get", "keys": [key, munny.key]}])
 
     def show_shop_placements(self):
         if self.base_offset is None:
@@ -217,7 +219,12 @@ class MomodoraContext(CommonContext):
                 self.confirmed_checks.add(location)
 
     def on_package(self, cmd, args):
+        if self.munny:
+            self.munny.receive(cmd, args)
         if cmd == "Connected":
+            if self.munny:
+                self.munny.active = False
+            self.munny = MunnySync(self.team, self.slot, self.send_msgs)
             self.gameplay.linked_death = None
             self.gameplay.previous = None
             self.gameplay.pickup = None
@@ -239,7 +246,7 @@ class MomodoraContext(CommonContext):
                 self.inventory_watcher.invalidate_sync()
                 self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
-            asyncio.create_task(self.probe_item_history(self.history_probe))
+            asyncio.create_task(self.probe_room_state(self.history_probe, self.munny))
         elif cmd == "RoomUpdate":
             self.observe_confirmations(args.get("checked_locations", ()))
         elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
@@ -266,6 +273,9 @@ class MomodoraContext(CommonContext):
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
+        if self.munny:
+            self.munny.active = False
+            self.munny = None
         self.gameplay.linked_death = None
         self.history_ready = False
         self.base_offset = None
@@ -482,7 +492,7 @@ async def main(args):
     context.inventory_watcher = GameWatcher(
         context.earned_items, logger.info, lambda: context.sync_inventory, item_name,
         audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
-        on_attach=context.toast_attached,
+        on_attach=context.toast_attached, munny_sync=lambda: context.munny,
     )
     watcher_task = asyncio.create_task(context.inventory_watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")

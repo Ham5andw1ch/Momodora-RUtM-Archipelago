@@ -74,6 +74,12 @@ observe the vanilla flags as usual.
 
 The gameplay snapshot ends with the player form read from the loaded 1.07 save state.
 
+The `munny` request returns `balance|deaths` for a live player, or an empty
+reply while no save is loaded or the player is dead. The 1.07 balance is a
+GameMaker double at `Follow(0x2379600, 0x0, 0x4) + 0x540`. The
+`restore-munny EXPECTED DEATHS BALANCE` request checks write mode, loaded
+state, dialogue, the observed balance, and the death count before writing.
+
 ## Source map
 
 | File | Responsibility |

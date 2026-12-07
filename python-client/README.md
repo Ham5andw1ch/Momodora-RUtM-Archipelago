@@ -36,6 +36,12 @@ unearned equipped items and counts earned equipped items as present. Past
 world progress is not reset. Save at a bell to keep the
 changes. You can load a different save or start fresh while connected. The client reconciles the loaded inventory against the same room’s history. Use `/inventory_sync off` to pause inventory reconciliation, field checks, and shop tracking, and `/inventory_sync on` to resume them.
 
+With sync enabled, each room slot keeps its own munny balance. A slot
+with no stored value starts at zero, even if your loaded save has munnies.
+The client restores the stored balance when you connect, load a save, or
+respawn. Pickups and purchases update that balance on the server. Munny
+sync pauses with inventory sync and does not add location checks.
+
 At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
 key flags for randomized keys the slot has yet to receive.
 After trading the Hazel Badge to Eri, inventory sync keeps it consumed while

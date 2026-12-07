@@ -83,6 +83,31 @@ namespace Momodora.Memory
         public double SaveCount => ReadDouble(SaveState());
         public double DeathCount => ReadDouble(Follow(0x2371EA8, 0x4) + 0x530);
 
+        private long MunnyAddress() => Follow(0x2379600, 0x0, 0x4) + 0x540;
+
+        public string ObserveMunny()
+        {
+            if (!InGame || ReadDouble(Follow(0x2371EA8, 0x4)) <= 0)
+                return "";
+            var balance = ReadDouble(MunnyAddress());
+            if (double.IsNaN(balance) || balance < 0 || balance > int.MaxValue || balance != Math.Truncate(balance))
+                throw new InvalidOperationException("Unexpected munny balance.");
+            return $"{(int)balance}|{DeathCount:R}";
+        }
+
+        public bool RestoreMunny(int expected, double deaths, int balance)
+        {
+            if (!writable || expected < 0 || balance < 0 || !InGame || InConversation)
+                return false;
+            var address = MunnyAddress();
+            var player = Follow(0x2371EA8, 0x4);
+            if (ReadDouble(player) <= 0 || ReadDouble(player + 0x530) != deaths ||
+                ReadDouble(address) != expected || address != MunnyAddress() || !InGame || InConversation)
+                return false;
+            Write(address, BitConverter.GetBytes((double)balance));
+            return true;
+        }
+
         public double ReadSource(int source)
         {
             RequireLoadedSave();

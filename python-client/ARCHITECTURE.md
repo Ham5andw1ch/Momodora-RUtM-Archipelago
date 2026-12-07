@@ -27,6 +27,14 @@ flowchart TD
 
 Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
+Both clients retrieve `momo4_munny_<team>_<slot>` with the initial room
+probe. The game watcher waits for a settled save and a writable bridge.
+An absent key is read as zero. The room balance takes precedence after
+connecting, loading a save, or respawning. Live balance
+changes are sent as absolute replacements through Archipelago data storage.
+The synchronizer waits for `SetReply` and retries the same value if needed.
+No item delivery or location check is involved.
+
 Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
 Cinder Key reconciliation can set the key's pickup flag at its door. If the
 slot has received the relevant item, the watcher can use the already-set
