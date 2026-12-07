@@ -47,6 +47,10 @@ The final boss is handled through the room's goal setting. Checks already
 acknowledged by the server do not send twice, and the inventory diff removes
 excess vanilla rewards.
 
+If you receive Fresh Spring Leaf before visiting the pool, entering the spring
+room with inventory sync enabled clears the check when the leaf grant has
+already set the pool's flag.
+
 The first observed player-form change sends **Meow :3** to Archipelago chat once per connected world during the client session. It also displays the message in-game when toasts are enabled.
 
 Shops temporarily use purchase tokens to distinguish the stock slots. Checked

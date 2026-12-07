@@ -13,6 +13,7 @@ BOSS_ROOMS = {53, 73, 141, 193, 153, 104, 97, 212, 232}
 FINAL_BOSS_ROOM = 232
 FINAL_BOSS_LOCATION = 83
 FRESH_SPRING_LEAF = 43
+FRESH_SPRING_LEAF_LOCATION = 28
 FIRST_BELLFLOWER = 0
 LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
 SHOP_TOKENS = (19, 20, 29, 30)
@@ -166,6 +167,13 @@ class Gameplay:
             self.report(f"Detected {LOCATION_NAMES[source]}. Sending its location check.")
 
     def field_checks(self, sample):
+        # Receiving the leaf can set the spring's flag before the player visits it.
+        spring = FRESH_SPRING_LEAF_LOCATION
+        if (spring in sample.room_sources and spring in sample.sources and
+                self.ctx.base_offset + spring in self.ctx.missing_locations and
+                FRESH_SPRING_LEAF in self.ctx.earned_items()):
+            self.queue_check(spring)
+
         prior = self.previous
         if not prior or sample.saves < prior.saves or sample.deaths != prior.deaths:
             return

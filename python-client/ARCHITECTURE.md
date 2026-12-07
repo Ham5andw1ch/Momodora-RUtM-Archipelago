@@ -27,6 +27,10 @@ flowchart TD
 
 Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
+Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
+If the slot has received the leaf and the check is still missing, the watcher
+can use the already-set flag when the player visits the spring room.
+
 Gameplay resolves each scouted shop item against the receiving slot's item
 catalog. It sends a bounded UTF-8 title and description in one Base64
 argument. Once a placement is scouted, the title starts with a one-letter
