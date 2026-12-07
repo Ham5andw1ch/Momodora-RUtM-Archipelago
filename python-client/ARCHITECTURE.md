@@ -31,6 +31,10 @@ Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
 If the slot has received the leaf and the check is still missing, the watcher
 can use the already-set flag when the player visits the spring room.
 
+The inventory watcher passes the slot's managed and received item IDs to the
+bridge. In a key's door room, the bridge uses those IDs to clear stale flags
+for unreceived randomized keys during the inventory trim transaction.
+
 Gameplay resolves each scouted shop item against the receiving slot's item
 catalog. It sends a bounded UTF-8 title and description in one Base64
 argument. Once a placement is scouted, the title starts with a one-letter

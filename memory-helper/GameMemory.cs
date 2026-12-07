@@ -578,6 +578,15 @@ namespace Momodora.Memory
             }
 
             var counters = new List<string>();
+            // The game uses these pickup flags to authorize their corresponding doors.
+            // Clear them only at the doors so the vanilla pickup can still be detected.
+            if (room == 145 || room == 84)
+                TrimDoorKeyFlag(changes, counters, "Garden Key flag", 37, 4, managed, earned);
+            if (room == 183)
+                TrimDoorKeyFlag(changes, counters, "Cinder Key flag", 49, 5, managed, earned);
+            if (room == 99)
+                TrimDoorKeyFlag(changes, counters, "Monastery Key flag", 27, 6, managed, earned);
+
             var charges = Follow(0x23782F4, 0x14, 0x0);
             TrimCharge(changes, counters, "Bellflower", charges + 0x1c0, state + 0x3f0, 4, earned);
             TrimCharge(changes, counters, "Passiflora", charges + 0x580, state + 0x9d0, 14, earned);
@@ -632,6 +641,13 @@ namespace Momodora.Memory
 
         private static int Quantity(Dictionary<int, int> earned, int id) =>
             earned.TryGetValue(id, out var quantity) ? quantity : 0;
+
+        private void TrimDoorKeyFlag(List<MemoryChange> changes, List<string> counters,
+            string name, int item, int source, HashSet<int> managed, Dictionary<int, int> earned)
+        {
+            if (managed.Contains(item) && !earned.ContainsKey(item))
+                TrimCounter(changes, counters, name, Sources107.Address(this, source), 0);
+        }
 
         private void TrimCharge(List<MemoryChange> changes, List<string> counters, string name,
             long runtime, long saved, int id, Dictionary<int, int> earned)

@@ -57,6 +57,12 @@ in any active equipment slot holding an earned unlimited-use item. This also
 repairs items delivered by older bridges. Both lists must have enough capacity
 already allocated by the game for an inventory edit.
 
+Inventory trim clears the Garden, Cinder, and Monastery key flags in their
+respective door rooms when the key is randomized and absent from the slot's
+received inventory. The bridge uses the same room and save checks as the rest
+of the inventory transaction. Outside the door rooms, the pickup watcher can
+observe the vanilla flags as usual.
+
 The gameplay snapshot ends with the player form read from the loaded 1.07 save state.
 
 ## Source map

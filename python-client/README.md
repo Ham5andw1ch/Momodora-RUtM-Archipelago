@@ -36,6 +36,9 @@ unearned equipped items and counts earned equipped items as present. Past
 world progress is not reset. Save at a bell to keep the
 changes. You can load a different save or start fresh while connected. The client reconciles the loaded inventory against the same room’s history. Use `/inventory_sync off` to pause inventory reconciliation, field checks, and shop tracking, and `/inventory_sync on` to resume them.
 
+At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
+key flags for randomized keys the slot has yet to receive.
+
 Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
 ## Gameplay checks
