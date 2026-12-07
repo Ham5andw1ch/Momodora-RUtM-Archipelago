@@ -35,6 +35,31 @@ changes are sent as absolute replacements through Archipelago data storage.
 The synchronizer waits for `SetReply` and retries the same value if needed.
 No item delivery or location check is involved.
 
+For Save Sync slots, the Launcher uses the balance in the same gameplay
+snapshot that identifies the bell save. Runtime changes stay local.
+The latest bell balance becomes the restore target immediately and remains
+queued for data storage until acknowledged, including during a same-room
+reconnect. A newer bell save can supersede an unacknowledged balance
+without publishing the wallet's later unsaved changes.
+
+The packaged generator extends the upstream option dataclass with the
+`save_sync` toggle and places it in slot data. The Launcher gameplay watcher
+retains detected field checks and shop receipts in an unsaved set. An increase
+in the save counter promotes them to the normal server acknowledgment and
+retry queue, including when the bell simultaneously resets the death counter.
+Death, title screen, or a replacement game process discards the
+unsaved set. The live client holds the queue in memory, so keep it running
+through saving and server acknowledgment.
+
+The inventory watcher adds scouted local rewards from queued checks to
+the room's delivered item totals for trim and reconcile. Scouted remote
+rewards contribute no local items. After a bell, the client retains the
+temporary local entitlement until item history includes that reward from
+the same location and sender. The bridge verifies the process, save and
+death counters, and live pickup flags for trimming and temporary grants.
+The terminal client leaves game memory alone for Save Sync slots because
+it lacks the gameplay watcher.
+
 Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
 Cinder Key reconciliation can set the key's pickup flag at its door. If the
 slot has received the relevant item, the watcher can use the already-set

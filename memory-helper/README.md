@@ -79,6 +79,16 @@ reply while no save is loaded or the player is dead. The 1.07 balance is a
 GameMaker double at `Follow(0x2379600, 0x0, 0x4) + 0x540`. The
 `restore-munny EXPECTED DEATHS BALANCE` request checks write mode, loaded
 state, dialogue, the observed balance, and the death count before writing.
+The `gameplay save-sync` observation appends the live munny balance to the
+gameplay snapshot when the player is alive. A Save Sync restore also supplies
+the observed process ID and save count after the normal arguments.
+
+The gameplay snapshot also supplies the bridge process ID. For Save Sync the
+client can append `PID|SAVES|DEATHS|FIELD_SOURCES` to `trim-inventory`.
+The bridge checks these observations against live memory before trimming and
+again before applying the diff. A temporary `reconcile` request carries the
+same guard so an unsaved reward cannot be restored to a later life.
+Temporary Fresh Spring Leaf grants leave the spring pickup flag alone.
 
 ## Source map
 

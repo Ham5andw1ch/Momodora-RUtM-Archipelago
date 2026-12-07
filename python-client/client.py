@@ -50,6 +50,8 @@ class Room:
             self.team = packet["team"]
             self.update_players(packet)
             print("Connected. /help lists commands.")
+            if self.world_settings.get("save_sync"):
+                print("Use Momodora Client in the Archipelago Launcher to play with Save Sync.")
             self.history_probe = "momo4_history_" + uuid.uuid4().hex
             if self.munny:
                 self.munny.active = False
@@ -155,7 +157,9 @@ async def play(args):
         thread.start()
         room = Room(args)
         tasks = [asyncio.create_task(room.receive(socket)), asyncio.create_task(room.commands(socket, lines))]
-        watcher = GameWatcher(room.earned_items, print, lambda: args.sync_inventory, room.item_name,
+        watcher = GameWatcher(room.earned_items, print,
+                              lambda: args.sync_inventory and not room.world_settings.get("save_sync"),
+                              room.item_name,
                               managed_items=lambda: managed_item_ids(room.world_settings, room.locations),
                               munny_sync=lambda: room.munny)
         tasks.append(asyncio.create_task(watcher.run()))

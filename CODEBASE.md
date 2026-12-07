@@ -6,6 +6,11 @@ Both clients use the game watcher to sync the live munny balance with room data
 storage. The server stores one balance per team and slot. The memory bridge
 reads the live balance and restores it when a save loads or the player respawns.
 
+For rooms generated with Save Sync, the Launcher client keeps newly observed
+checks in memory and keeps munny gains and spending local until the game reports a bell save. The inventory watcher
+reconciles local randomized rewards during that interval, and the bridge
+checks the live save state before applying inventory changes.
+
 ## Runtime flow
 
 ```mermaid

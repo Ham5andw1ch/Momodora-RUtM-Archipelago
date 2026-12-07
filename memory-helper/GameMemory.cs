@@ -85,23 +85,29 @@ namespace Momodora.Memory
 
         private long MunnyAddress() => Follow(0x2379600, 0x0, 0x4) + 0x540;
 
+        private int ReadMunny()
+        {
+            var balance = ReadDouble(MunnyAddress());
+            if (double.IsNaN(balance) || balance < 0 || balance > int.MaxValue || balance != Math.Truncate(balance))
+                throw new InvalidOperationException("Unexpected munny balance.");
+            return (int)balance;
+        }
+
         public string ObserveMunny()
         {
             if (!InGame || ReadDouble(Follow(0x2371EA8, 0x4)) <= 0)
                 return "";
-            var balance = ReadDouble(MunnyAddress());
-            if (double.IsNaN(balance) || balance < 0 || balance > int.MaxValue || balance != Math.Truncate(balance))
-                throw new InvalidOperationException("Unexpected munny balance.");
-            return $"{(int)balance}|{DeathCount:R}";
+            return $"{ReadMunny()}|{DeathCount:R}";
         }
 
-        public bool RestoreMunny(int expected, double deaths, int balance)
+        public bool RestoreMunny(int expected, double deaths, int balance, int? process = null, double? saves = null)
         {
             if (!writable || expected < 0 || balance < 0 || !InGame || InConversation)
                 return false;
             var address = MunnyAddress();
             var player = Follow(0x2371EA8, 0x4);
             if (ReadDouble(player) <= 0 || ReadDouble(player + 0x530) != deaths ||
+                (process.HasValue && process.Value != ProcessId) || (saves.HasValue && saves.Value != SaveCount) ||
                 ReadDouble(address) != expected || address != MunnyAddress() || !InGame || InConversation)
                 return false;
             Write(address, BitConverter.GetBytes((double)balance));
@@ -183,7 +189,7 @@ namespace Momodora.Memory
                 $"passiflora={ReadDouble(state + 0x9d0):R} missive={ReadDouble(state + 0x400):R}";
         }
 
-        public string ObserveGameplay()
+        public string ObserveGameplay(bool includeMunny = false)
         {
             RequireLoadedSave();
             int room = Room;
@@ -191,14 +197,36 @@ namespace Momodora.Memory
             var baseState = Follow(0x2379600, 0x0, 0x4);
             var player = Follow(0x2371EA8, 0x4);
             var charges = Follow(0x23782F4, 0x14, 0x0);
-            var field = Enumerable.Range(0, 83).Where(id => !Sources107.IsShop(id)).ToArray();
-            var flags = Read(state, field.Max(Sources107.FieldOffset) + sizeof(double));
-            var checkedSources = field.Where(id => BitConverter.ToDouble(flags, Sources107.FieldOffset(id)) == 1);
-            var roomSources = field.Where(id => Sources107.IsInRoom(id, room));
-            return $"{room}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{ReadDouble(player):R}|" +
+            var checkedSources = CheckedFieldSources(state);
+            var roomSources = FieldSources.Where(id => Sources107.IsInRoom(id, room));
+            var saves = ReadDouble(state);
+            var deaths = ReadDouble(player + 0x530);
+            var health = ReadDouble(player);
+            var munny = includeMunny && health > 0 ? $"|{ReadMunny()}" : "";
+            if (includeMunny && (ReadDouble(state) != saves || ReadDouble(player + 0x530) != deaths))
+                throw new InvalidOperationException("The game saved or respawned during observation. Try again.");
+            return $"{room}|{saves:R}|{deaths:R}|{health:R}|" +
                 $"{ReadDouble(baseState + 0xAC0):R}|{ReadDouble(baseState + 0x670) != 0}|" +
                 $"{ReadDouble(charges + 0x1c0):R}|{ReadDouble(state + 0x3f0):R}|" +
-                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}|{ReadDouble(state + 0x760):R}";
+                $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}|{ReadDouble(state + 0x760):R}|{ProcessId}{munny}";
+        }
+
+        private static readonly int[] FieldSources =
+            Enumerable.Range(0, 83).Where(id => !Sources107.IsShop(id)).ToArray();
+
+        private IEnumerable<int> CheckedFieldSources(long state)
+        {
+            var flags = Read(state, FieldSources.Max(Sources107.FieldOffset) + sizeof(double));
+            return FieldSources.Where(id => BitConverter.ToDouble(flags, Sources107.FieldOffset(id)) == 1);
+        }
+
+        private bool MatchesInventoryGuard(long state, string guard)
+        {
+            if (guard == null)
+                return true;
+            var player = Follow(0x2371EA8, 0x4);
+            return ReadDouble(player) > 0 && guard ==
+                $"{ProcessId}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{string.Join(",", CheckedFieldSources(state))}";
         }
 
         public string ObserveShopStock()
@@ -554,7 +582,8 @@ namespace Momodora.Memory
         private bool HazelBadgeSpent(long state) =>
             ReadDouble(state + Sources107.FieldOffset(EriHazelBadgeTrade)) == 1;
 
-        public string TrimInventory(Dictionary<int, int> earned, HashSet<int> managed, Action<string> audit = null)
+        public string TrimInventory(Dictionary<int, int> earned, HashSet<int> managed, Action<string> audit = null,
+            string guard = null)
         {
             RequireWritableSave();
             if (InventoryOpen)
@@ -565,6 +594,8 @@ namespace Momodora.Memory
                 throw new ArgumentException("Invalid server item totals.");
 
             var state = SaveState();
+            if (!MatchesInventoryGuard(state, guard))
+                return "";
             bool managesHazelBadge = managed.Contains(HazelBadge);
             bool hazelBadgeSpent = managesHazelBadge && HazelBadgeSpent(state);
             if (hazelBadgeSpent)
@@ -670,6 +701,7 @@ namespace Momodora.Memory
 
             RequireWritableSave();
             if (InventoryOpen || Room != room || SaveState() != state ||
+                !MatchesInventoryGuard(state, guard) ||
                 (managesHazelBadge && HazelBadgeSpent(state) != hazelBadgeSpent) ||
                 !usesUnchanged() || Follow(0x23782DC, 0x1ac) != header ||
                 ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
@@ -716,7 +748,7 @@ namespace Momodora.Memory
             }
         }
 
-        public bool ReconcileItem(int id, int quantity, Action<string> audit = null)
+        public bool ReconcileItem(int id, int quantity, Action<string> audit = null, string guard = null)
         {
             if (!writable)
                 throw new InvalidOperationException("Start the memory bridge with --write to reconcile inventory.");
@@ -730,7 +762,7 @@ namespace Momodora.Memory
                 throw new InvalidOperationException("Close the conversation or shop before reconciling inventory.");
 
             var state = SaveState();
-            if (id == HazelBadge && HazelBadgeSpent(state))
+            if (!MatchesInventoryGuard(state, guard) || (id == HazelBadge && HazelBadgeSpent(state)))
                 return false;
 
             var header = Follow(0x23782DC, 0x1ac);
@@ -782,7 +814,7 @@ namespace Momodora.Memory
                     QueueDouble(changes, fragmentAddress, quantity);
                 }
             }
-            else if (id == FreshSpringLeaf && addEntry)
+            else if (id == FreshSpringLeaf && addEntry && guard == null)
             {
                 QueueDouble(changes, Sources107.Address(this, 28), 1);
             }
@@ -838,7 +870,7 @@ namespace Momodora.Memory
                 string.Join(" ", changes.Select(change => change.Describe())));
 
             if (InConversation || InventoryOpen || !InGame || SaveState() != state || Room != room ||
-                (id == HazelBadge && HazelBadgeSpent(state)) ||
+                !MatchesInventoryGuard(state, guard) || (id == HazelBadge && HazelBadgeSpent(state)) ||
                 !usesUnchanged() || (equippedUses != 0 && EquippedUsesSlots() != equippedUses) ||
                 Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
                 ReadInt32(countAddress) != count ||

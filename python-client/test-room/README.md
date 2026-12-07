@@ -20,6 +20,20 @@ reuses item objects for repeatable items and trips a debug assertion.
 `--disable_save` makes a server restart reset all checks and deliveries.
 Close the server normally to end a test.
 
+For a Save Sync test, add `save_sync: true` to the Momodora options in the
+staged `MomodoraTest.yaml` before generating. Pick up the first Bellflower
+and verify the panel shows a check waiting for a bell and the vanilla
+Bellflower disappears after the pickup dialogue. Die before saving and
+verify the pickup reappears and TestHarness has received nothing.
+Pick it up again in the same game session after respawning, save at a bell,
+and verify the server confirms that check
+and TestHarness receives Astral Charm. For a local reward, verify that the
+scouted item is usable before saving, disappears on death, and remains
+available if you save before dying. For munny, record the balance at a
+bell, then earn or spend some and die before saving. The balance should
+return to its bell value, and an unsaved shop check should still be
+available. Repeat and save to verify the new balance persists on reload.
+
 ## Run a recovery test
 
 Connect the real client to `ws://127.0.0.1:38281` as `MomodoraTest`.

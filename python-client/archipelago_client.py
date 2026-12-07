@@ -222,14 +222,19 @@ class MomodoraContext(CommonContext):
         if self.munny:
             self.munny.receive(cmd, args)
         if cmd == "Connected":
-            if self.munny:
-                self.munny.active = False
-            self.munny = MunnySync(self.team, self.slot, self.send_msgs)
+            scope = self.room_scope()
+            save_sync = bool(args.get("slot_data", {}).get("save_sync"))
+            if self.munny and self.confirmation_scope == scope and self.munny.save_sync == save_sync and save_sync:
+                self.munny.reconnect()
+            else:
+                if self.munny:
+                    self.munny.active = False
+                self.munny = MunnySync(self.team, self.slot, self.send_msgs, save_sync=save_sync)
             self.gameplay.linked_death = None
-            self.gameplay.previous = None
+            if not self.gameplay.save_sync or self.gameplay.scope != self.room_scope():
+                self.gameplay.previous = None
             self.gameplay.pickup = None
             self.gameplay.shop_dialogue_checks.clear()
-            scope = self.room_scope()
             if self.confirmation_scope != scope:
                 self.confirmation_scope = scope
                 self.last_confirmed_check = None
@@ -275,7 +280,6 @@ class MomodoraContext(CommonContext):
     async def disconnect(self, allow_autoreconnect=False):
         if self.munny:
             self.munny.active = False
-            self.munny = None
         self.gameplay.linked_death = None
         self.history_ready = False
         self.base_offset = None
@@ -343,6 +347,9 @@ class MomodoraContext(CommonContext):
             if same_scope and self.sync_inventory:
                 dialogue = (gameplay.shop_dialogue_checks & self.missing_locations) - pending
             checks = f"Checks {len(confirmed)}/{len(enabled)} confirmed · {len(pending)} awaiting server"
+            if same_scope and gameplay.save_sync:
+                unsaved = gameplay.unsaved_checks & self.missing_locations
+                checks += f" · {len(unsaved)} waiting for a bell save"
             if dialogue:
                 checks += f" · {len(dialogue)} shop purchase(s) waiting for dialogue to close"
             lines.append(checks)
@@ -493,6 +500,7 @@ async def main(args):
         context.earned_items, logger.info, lambda: context.sync_inventory, item_name,
         audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
         on_attach=context.toast_attached, munny_sync=lambda: context.munny,
+        trim_guard=context.gameplay.trim_guard, temporary_items=context.gameplay.temporary_items,
     )
     watcher_task = asyncio.create_task(context.inventory_watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")

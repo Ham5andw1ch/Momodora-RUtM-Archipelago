@@ -39,8 +39,27 @@ changes. You can load a different save or start fresh while connected. The clien
 With sync enabled, each room slot keeps its own munny balance. A slot
 with no stored value starts at zero, even if your loaded save has munnies.
 The client restores the stored balance when you connect, load a save, or
-respawn. Pickups and purchases update that balance on the server. Munny
+respawn. By default, pickups and purchases update that balance immediately. Munny
 sync pauses with inventory sync and does not add location checks.
+
+### Save Sync
+
+Set `save_sync: true` under the Momodora options in your player YAML before
+generating a room. The default sends checks immediately. With Save Sync on,
+use the Launcher client. If a pickup or purchase contains an item for your
+slot, you can use a temporary copy of that randomized item before saving.
+A check for another slot queues the delivery until you save at a bell.
+Inventory sync removes the vanilla pickup. Death or a reload before saving
+discards the unsaved queue and its temporary items. The Momodora panel shows how many checks are waiting for a bell.
+
+Items already delivered by Archipelago stay available after death. With
+Save Sync enabled, loading a save restores the slot's banked munny balance.
+Pickups and purchases change what you can spend this life. A bell saves the
+resulting balance to Archipelago alongside the queued checks. Death or a
+reload before the bell restores the banked balance, so unsaved shop
+purchases are refunded and unsaved earnings are lost. Final boss
+completion reports when the goal conditions are met. Keep the Launcher client open until the room
+acknowledges your saved checks.
 
 At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
 key flags for randomized keys the slot has yet to receive.

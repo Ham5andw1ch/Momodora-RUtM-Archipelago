@@ -1,0 +1,224 @@
+import sys
+from contextlib import asynccontextmanager
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import game
+
+
+def load_gameplay():
+    # Gameplay only needs AP item classifications and location names for these tests.
+    classifications = SimpleNamespace(progression=1, useful=2, trap=4)
+    locations = {"Bellflower": SimpleNamespace(code=0), "Shop": SimpleNamespace(code=8)}
+    dependencies = {
+        "BaseClasses": SimpleNamespace(ItemClassification=classifications),
+        "test_world.game": game,
+        "test_world.Locations": SimpleNamespace(get_all_locations=lambda: locations),
+    }
+    spec = spec_from_file_location("test_world.gameplay", Path(__file__).with_name("gameplay.py"))
+    module = module_from_spec(spec)
+    with patch.dict(sys.modules, {**dependencies, spec.name: module}):
+        spec.loader.exec_module(module)
+    return module
+
+
+gameplay = load_gameplay()
+
+
+class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.ctx = SimpleNamespace(
+            world_settings={"save_sync": 1}, slot=1, server=True, base_offset=100,
+            room_scope=lambda: ("room", 0, 1), sync_inventory=True,
+            missing_locations={100, 108, 183}, checked_locations=set(),
+            earned_items=lambda: [], send_msgs=AsyncMock(), toast_location=lambda location: None,
+            locations_info={100: SimpleNamespace(item=105, player=2), 108: SimpleNamespace(item=104, player=1)},
+            items_received=[], slot_concerns_self=lambda player: player == 1,
+            munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
+        )
+        self.watcher = gameplay.Gameplay(self.ctx, lambda message: None)
+        self.game = AsyncMock()
+        bridge = patch.object(gameplay, "open_game", self.open_bridge)
+        bridge.start()
+        self.addCleanup(bridge.stop)
+
+    @asynccontextmanager
+    async def open_bridge(self):
+        yield self.game
+
+    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40):
+        payload = f"25|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|0|0|{process}"
+        replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
+                   "gameplay save-sync": f"{payload}|{munny}",
+                   f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
+        self.game.request.side_effect = replies.__getitem__
+        await self.watcher.poll()
+
+    async def test_field_and_shop_checks_wait_for_bell_then_retry_until_acknowledged(self):
+        await self.poll()
+        self.assertEqual(self.watcher.trim_guard(), "123|2|0|")
+        await self.poll(sources="0")
+        self.watcher.queue_check(8)
+        self.assertTrue(self.watcher.shop_sold_out(108))
+        self.assertEqual(self.watcher.trim_guard(), "123|2|0|0")
+        self.assertEqual(self.watcher.temporary_items(), [4])
+        self.ctx.send_msgs.assert_not_awaited()
+
+        await self.poll(saves=3, sources="0")
+        checks = [{"cmd": "LocationChecks", "locations": [100, 108]}]
+        self.ctx.send_msgs.assert_awaited_once_with(checks)
+        self.assertEqual(self.watcher.trim_guard(), "123|3|0|0")
+        self.assertEqual(self.watcher.temporary_items(), [4])
+        self.watcher.next_send = 0
+        await self.poll(saves=3, sources="0")
+        self.ctx.send_msgs.assert_awaited_with(checks)
+
+        self.ctx.checked_locations.update({100, 108})
+        self.ctx.missing_locations.difference_update({100, 108})
+        await self.poll(saves=3, sources="0")
+        self.assertEqual(self.watcher.trim_guard(), "123|3|0|0")
+        self.assertEqual(self.ctx.send_msgs.await_count, 2)
+        self.assertEqual(self.watcher.temporary_items(), [4])
+        self.ctx.items_received.append(SimpleNamespace(item=104, player=2, location=108))
+        self.assertEqual(self.watcher.temporary_items(), [4])
+        self.ctx.items_received.append(SimpleNamespace(item=104, player=1, location=108))
+        self.assertEqual(self.watcher.temporary_items(), [])
+
+    async def test_death_title_and_process_change_discard_only_unsaved_checks(self):
+        for rollback in ({"deaths": 1, "health": 0}, {"loaded": False}, {"process": 456}):
+            with self.subTest(rollback=rollback):
+                self.watcher.reset_world(self.ctx.room_scope())
+                await self.poll()
+                await self.poll(sources="0")
+                self.watcher.queue_check(8)
+                await self.poll(**rollback)
+                self.assertFalse(self.watcher.unsaved_checks)
+                self.assertFalse(self.watcher.shop_sold_out(108))
+                self.assertFalse(self.watcher.temporary_items())
+        self.ctx.send_msgs.assert_not_awaited()
+
+    async def test_bell_after_death_sends_queue_when_death_counter_resets(self):
+        await self.poll(deaths=1)
+        await self.poll(deaths=1, sources="0")
+        self.assertEqual(self.watcher.unsaved_checks, {100})
+        self.ctx.send_msgs.assert_not_awaited()
+
+        await self.poll(saves=3, deaths=0, sources="0")
+
+        self.assertFalse(self.watcher.unsaved_checks)
+        self.ctx.send_msgs.assert_awaited_once_with([{"cmd": "LocationChecks", "locations": [100]}])
+
+    async def test_death_counter_reset_without_bell_discards_queue(self):
+        await self.poll(deaths=1)
+        await self.poll(deaths=1, sources="0")
+        await self.poll(deaths=0)
+        self.assertFalse(self.watcher.unsaved_checks)
+        self.ctx.send_msgs.assert_not_awaited()
+
+    async def test_default_sends_checks_before_saving(self):
+        self.ctx.world_settings.clear()
+        await self.poll()
+        await self.poll(sources="0")
+        self.ctx.send_msgs.assert_awaited_once_with([{"cmd": "LocationChecks", "locations": [100]}])
+
+    async def test_inventory_replaces_vanilla_pickup_with_local_placement_only(self):
+        await self.poll()
+        await self.poll(sources="0")
+        inventory = {4: 1}
+        watchers = game.GameWatcher(
+            self.ctx.earned_items, lambda message: None, lambda: True,
+            managed_items=lambda: {4, 5}, trim_guard=self.watcher.trim_guard,
+            temporary_items=self.watcher.temporary_items,
+        )
+
+        async def request(command):
+            name, *fields = command.split()
+            if name == "trim-inventory":
+                desired, managed, guard = fields
+                self.assertEqual(guard, self.watcher.trim_guard())
+                counts = dict(pair.split(":") for pair in desired.split(",") if pair != "-")
+                for item in map(int, managed.split(",")):
+                    if str(item) not in counts:
+                        inventory.pop(item, None)
+                return ""
+            if name == "reconcile":
+                item, quantity, guard = fields
+                self.assertEqual(guard, self.watcher.trim_guard())
+                inventory[int(item)] = int(quantity)
+                return "True"
+            return {"bridge-info": "True|build", "pid": "123",
+                    "in-game": "True", "conversation": "False"}[name]
+
+        self.game.request.side_effect = request
+        with patch.object(game, "open_game", self.open_bridge):
+            await watchers.poll()
+            await watchers.poll()
+            self.assertEqual(inventory, {})
+            self.ctx.locations_info[100].player = 1
+            await watchers.poll()
+            self.assertEqual(inventory, {5: 1})
+
+        await self.poll(deaths=1)
+        self.game.request.side_effect = request
+        with patch.object(game, "open_game", self.open_bridge):
+            await watchers.poll()
+            self.assertEqual(inventory, {})
+        self.ctx.send_msgs.assert_not_awaited()
+
+    async def test_munny_and_purchase_are_banked_at_bell_after_respawn(self):
+        sync = game.MunnySync(0, 1, self.ctx.send_msgs, save_sync=True)
+        self.ctx.munny = sync
+        sync.receive("Retrieved", {"keys": {sync.key: 40}})
+
+        await self.poll(munny=100)
+        self.game.request.assert_any_await("restore-munny 100 0 40 123 2")
+        await self.poll(munny=47)
+        self.watcher.queue_check(8)
+        await self.poll(munny=42)
+        self.ctx.send_msgs.assert_not_awaited()
+
+        await self.poll(munny=42, deaths=1, health=0)
+        await self.poll(munny=100, deaths=1)
+        self.game.request.assert_any_await("restore-munny 100 1 40 123 2")
+        self.assertFalse(self.watcher.unsaved_checks)
+        self.ctx.send_msgs.assert_not_awaited()
+
+        await self.poll(munny=47, deaths=1)
+        self.watcher.queue_check(8)
+        await self.poll(munny=42, saves=3)
+        self.ctx.send_msgs.assert_any_await([{
+            "cmd": "Set", "key": sync.key, "want_reply": True,
+            "operations": [{"operation": "replace", "value": 42}],
+        }])
+        self.ctx.send_msgs.assert_awaited_with([{"cmd": "LocationChecks", "locations": [108]}])
+        self.assertEqual(self.ctx.send_msgs.await_count, 2)
+
+        await self.poll(munny=45, saves=3)
+        self.assertEqual(self.ctx.send_msgs.await_count, 2)
+        self.assertEqual(sync.sealed_balance, 42)
+
+    async def test_latest_bell_balance_survives_reconnect_while_previous_write_is_pending(self):
+        send = AsyncMock()
+        sync = game.MunnySync(0, 1, send, save_sync=True)
+        self.ctx.munny = sync
+        sync.receive("Retrieved", {"keys": {sync.key: 40}})
+        await self.poll()
+        await self.poll(saves=3, munny=43)
+        await self.poll(saves=4, munny=38)
+        send.assert_awaited_once()
+        self.assertEqual(sync.pending, 43)
+        self.assertEqual(sync.sealed_balance, 38)
+
+        sync.active = False
+        sync.reconnect()
+        sync.receive("Retrieved", {"keys": {sync.key: 43}})
+        await self.poll(saves=4, munny=38)
+        send.assert_awaited_with([{
+            "cmd": "Set", "key": sync.key, "want_reply": True,
+            "operations": [{"operation": "replace", "value": 38}],
+        }])
+        sync.receive("SetReply", {"key": sync.key, "value": 38})
+        self.assertIsNone(sync.sealed_balance)

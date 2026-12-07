@@ -35,11 +35,16 @@ def main():
             if source.is_file() and "__pycache__" not in source.parts:
                 if source == initializer:
                     registration = (client / "launcher_entry.py").read_text(encoding="utf-8")
-                    archive.writestr("momo4/__init__.py", initializer.read_text(encoding="utf-8") + "\n\n" + registration)
+                    source_text = initializer.read_text(encoding="utf-8")
+                    options_import = "from .Settings import make_option_slot_data, Momo4Options"
+                    if options_import not in source_text:
+                        raise ValueError("The upstream Momodora options import changed.")
+                    source_text = source_text.replace(options_import, options_import.replace(".Settings", ".standalone_options"), 1)
+                    archive.writestr("momo4/__init__.py", source_text + "\n\n" + registration)
                 else:
                     archive.write(source, "momo4/" + source.relative_to(world).as_posix())
 
-        for name in ("archipelago_client.py", "game.py", "gameplay.py", "toasts.py", "tracker.py"):
+        for name in ("archipelago_client.py", "game.py", "gameplay.py", "standalone_options.py", "toasts.py", "tracker.py"):
             archive.write(client / name, "momo4/" + name)
         for name in ("index.html", "map.css", "map.js", "rooms.json", "map-pieces.json"):
             archive.write(client / "tracker_web" / name, "momo4/tracker_web/" + name)

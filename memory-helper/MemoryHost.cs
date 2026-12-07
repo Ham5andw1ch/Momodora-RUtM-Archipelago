@@ -180,6 +180,7 @@ internal static class MemoryHost
             case "conversation": return game.InConversation.ToString();
             case "room": return game.Room.ToString();
             case "gameplay": return game.ObserveGameplay();
+            case "gameplay save-sync": return game.ObserveGameplay(includeMunny: true);
             case "shop-stock": return game.ObserveShopStock();
             case "munny": return game.ObserveMunny();
             case "saves": return game.SaveCount.ToString("R");
@@ -189,10 +190,15 @@ internal static class MemoryHost
         }
 
         var fields = request.Split(' ');
-        if (fields.Length == 4 && fields[0] == "restore-munny" &&
+        if ((fields.Length == 4 || fields.Length == 6) && fields[0] == "restore-munny" &&
             int.TryParse(fields[1], out var expectedMunny) &&
             double.TryParse(fields[2], out var deaths) && int.TryParse(fields[3], out var munny))
-            return game.RestoreMunny(expectedMunny, deaths, munny).ToString();
+        {
+            if (fields.Length == 4)
+                return game.RestoreMunny(expectedMunny, deaths, munny).ToString();
+            if (int.TryParse(fields[4], out var process) && double.TryParse(fields[5], out var saves))
+                return game.RestoreMunny(expectedMunny, deaths, munny, process, saves).ToString();
+        }
 
         if ((fields.Length == 4 || fields.Length == 5) && fields[0] == "shop-set" &&
             int.TryParse(fields[1], out var source) &&
@@ -219,7 +225,7 @@ internal static class MemoryHost
             return string.Join(",", receipts);
         }
 
-        if (fields.Length == 3 && fields[0] == "trim-inventory")
+        if ((fields.Length == 3 || fields.Length == 4) && fields[0] == "trim-inventory")
         {
             var earned = new Dictionary<int, int>();
             if (fields[1] != "-")
@@ -234,12 +240,12 @@ internal static class MemoryHost
                 }
             }
             var managed = fields[2] == "-" ? new HashSet<int>() : new HashSet<int>(fields[2].Split(',').Select(int.Parse));
-            return game.TrimInventory(earned, managed, audit);
+            return game.TrimInventory(earned, managed, audit, fields.Length == 4 ? fields[3] : null);
         }
 
-        if (fields.Length == 3 && fields[0] == "reconcile" &&
+        if ((fields.Length == 3 || fields.Length == 4) && fields[0] == "reconcile" &&
             int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
-            return game.ReconcileItem(itemId, quantity, audit).ToString();
+            return game.ReconcileItem(itemId, quantity, audit, fields.Length == 4 ? fields[3] : null).ToString();
 
         if (fields.Length == 3 && fields[0] == "replace-bellflower" &&
             double.TryParse(fields[1], out var beforeRuntime) && double.TryParse(fields[2], out var beforeSaved))

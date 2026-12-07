@@ -45,6 +45,8 @@ class Snapshot:
     spider: float
     room_sources: frozenset[int]
     player_form: float | None = None
+    process: int | None = None
+    munny: int | None = None
 
     @classmethod
     def parse(cls, payload):
@@ -53,7 +55,8 @@ class Snapshot:
                    talking == "True", float(live), float(saved),
                    frozenset(int(source) for source in sources.split(",") if source), float(spider),
                    frozenset(int(source) for source in room_sources.split(",") if source),
-                   float(form[0]) if form else None)
+                   float(form[0]) if form else None, int(form[1]) if len(form) > 1 else None,
+                   int(form[2]) if len(form) > 2 else None)
 
 
 class Gameplay:
@@ -64,6 +67,8 @@ class Gameplay:
         self.previous = None
         self.pickup = None
         self.pending_checks = set()
+        self.unsaved_checks = set()
+        self.saved_reward_checks = set()
         self.next_send = 0
         self.death_tally = 0
         self.linked_death = None
@@ -87,6 +92,8 @@ class Gameplay:
         self.previous = None
         self.pickup = None
         self.pending_checks.clear()
+        self.unsaved_checks.clear()
+        self.saved_reward_checks.clear()
         self.next_send = 0
         self.death_tally = 0
         self.suppress_death = False
@@ -103,18 +110,64 @@ class Gameplay:
                 if str(error) != self.last_error:
                     self.report(f"Gameplay bridge waiting: {error or type(error).__name__}")
                     self.last_error = str(error)
-                self.previous = None
+                if not self.save_sync:
+                    self.previous = None
                 self.shop_dialogue_checks.clear()
             interval = 0.1 if self.shop_stock else 0.2
             await asyncio.sleep(interval if self.ctx.slot is not None and self.ctx.base_offset is not None else 1)
 
+    @property
+    def save_sync(self):
+        return bool(self.ctx.world_settings.get("save_sync"))
+
+    def trim_guard(self):
+        if not self.save_sync:
+            return ""
+        sample = self.previous
+        if self.scope != self.ctx.room_scope() or not sample or sample.health <= 0:
+            return None
+        sources = ",".join(map(str, sorted(sample.sources)))
+        return f"{sample.process}|{sample.saves:.16g}|{sample.deaths:.16g}|{sources}"
+
+    def temporary_items(self):
+        ctx = self.ctx
+        if not self.save_sync or self.scope != ctx.room_scope():
+            return ()
+        delivered = {(entry.location, entry.item) for entry in ctx.items_received if entry.player == ctx.slot}
+        items = []
+        resolved = set()
+        for location in self.unsaved_checks | self.saved_reward_checks:
+            placement = ctx.locations_info.get(location)
+            if placement is None:
+                continue
+            if not ctx.slot_concerns_self(placement.player) or (location, placement.item) in delivered:
+                resolved.add(location)
+            else:
+                items.append(placement.item - ctx.base_offset)
+        self.saved_reward_checks.difference_update(resolved)
+        return items
+
+    def discard_unsaved(self):
+        if self.unsaved_checks:
+            self.report(f"Lost {len(self.unsaved_checks)} unsaved location check(s).")
+            self.unsaved_checks.clear()
+
+    def bank_checks(self):
+        if self.unsaved_checks:
+            self.pending_checks.update(self.unsaved_checks)
+            self.saved_reward_checks.update(self.unsaved_checks)
+            self.report(f"Saved {len(self.unsaved_checks)} location check(s). Sending to Archipelago.")
+            self.unsaved_checks.clear()
+            self.next_send = 0
+
     async def poll(self):
         ctx = self.ctx
         if ctx.slot is None or not ctx.server or ctx.base_offset is None:
-            self.previous = None
+            if not self.save_sync:
+                self.previous = None
             self.pickup = None
             self.shop_dialogue_checks.clear()
-            if self.shop_stock:
+            if self.shop_stock and not self.save_sync:
                 await self.restore_shop()
             return
 
@@ -126,9 +179,15 @@ class Gameplay:
                     return
             self.reset_world(scope)
         await self.send_pending()
+        munny = ctx.munny if self.save_sync else None
+        if munny:
+            await munny.flush_saved_balance()
         async with open_game() as game:
             if await game.request("in-game") != "True":
                 self.previous = None
+                self.discard_unsaved()
+                if munny:
+                    munny.save_loaded = False
                 self.pickup = None
                 self.suppress_death = False
                 self.shop_dialogue_checks.clear()
@@ -136,19 +195,40 @@ class Gameplay:
                 # and inventory are rebuilt. Keep the original stock for cleanup.
                 self.shop_needs_reset = True
                 return
-            sample = Snapshot.parse(await game.request("gameplay"))
-            if ctx.sync_inventory:
+            sample = Snapshot.parse(await game.request("gameplay save-sync" if munny else "gameplay"))
+            prior = self.previous
+            saved_at_bell = (
+                prior is not None and sample.process == prior.process and sample.health > 0
+                and sample.saves > prior.saves and sample.deaths <= prior.deaths
+            )
+            # A bell save can reset the live death counter in the same sample.
+            rollback = self.save_sync and (sample.health <= 0 or (prior is not None and not saved_at_bell and (
+                sample.process != prior.process or sample.deaths != prior.deaths or sample.saves < prior.saves
+            )))
+            if munny:
+                if rollback or not ctx.sync_inventory:
+                    munny.save_loaded = False
+                elif ctx.inventory_watcher and ctx.inventory_watcher.bridge_writable is True:
+                    await munny.observe_save(game, sample, saved_at_bell)
+            if rollback:
+                self.discard_unsaved()
+                self.shop_needs_reset = True
+            elif ctx.sync_inventory:
                 self.field_checks(sample)
                 await self.soft_tissue_check(game, sample)
                 await self.shop_checks(game, sample)
-            else:
+            elif not self.save_sync:
                 await self.bellflower(game, sample)
                 if self.shop_stock and not sample.conversation:
                     await self.release_stock(game)
+            if self.save_sync and saved_at_bell:
+                self.bank_checks()
             await self.transformation(sample)
             await self.deaths(game, sample)
             await self.goal(sample)
             self.previous = sample
+        if munny:
+            await munny.flush_saved_balance()
         await self.send_pending()
 
     async def transformation(self, sample):
@@ -166,10 +246,18 @@ class Gameplay:
     def queue_check(self, source):
         ctx = self.ctx
         location = ctx.base_offset + source
-        if source in LOCATION_NAMES and location in ctx.missing_locations and location not in self.pending_checks:
+        if source not in LOCATION_NAMES or location not in ctx.missing_locations or self.has_queued_check(location):
+            return
+        if self.save_sync:
+            self.unsaved_checks.add(location)
+            self.report(f"Detected {LOCATION_NAMES[source]}. Save at a bell to send its location check.")
+        else:
             self.pending_checks.add(location)
             self.next_send = 0
             self.report(f"Detected {LOCATION_NAMES[source]}. Sending its location check.")
+
+    def has_queued_check(self, location):
+        return location in self.pending_checks or location in self.unsaved_checks
 
     def field_checks(self, sample):
         # The bridge never sets this flag when granting Soft Tissue. A pickup
@@ -197,7 +285,7 @@ class Gameplay:
         source = SOFT_TISSUE_LOCATION
         location = ctx.base_offset + source
         if (source not in sample.room_sources or location not in ctx.missing_locations or
-                location in self.pending_checks or SOFT_TISSUE_ITEM not in (ctx.earned_items() or ())):
+                self.has_queued_check(location) or SOFT_TISSUE_ITEM not in (ctx.earned_items() or ())):
             return
 
         # An early grant suppresses the vanilla pickup while the item is held.
@@ -230,7 +318,7 @@ class Gameplay:
         self.shop_needs_reset = False
 
     def shop_sold_out(self, location):
-        return location in self.ctx.checked_locations or location in self.pending_checks
+        return location in self.ctx.checked_locations or self.has_queued_check(location)
 
     def shop_label(self, source):
         ctx = self.ctx
@@ -301,9 +389,9 @@ class Gameplay:
                 return
             self.shop_room = sample.room
 
-        for source, (original, token, description, sold) in list(self.shop_stock.items()):
+        for source, (original, token, description, _) in list(self.shop_stock.items()):
             updated = self.shop_label(source)
-            sold_out = sold or self.shop_sold_out(self.ctx.base_offset + source)
+            sold_out = self.shop_sold_out(self.ctx.base_offset + source)
             if updated != description:
                 if await game.request(f"shop-set {source} {token} {token} {updated}") != "True":
                     updated = description
@@ -360,9 +448,7 @@ class Gameplay:
         if received_check:
             self.report("Removed the vanilla Bellflower from an already checked location.")
             return
-        self.pending_checks.add(location)
-        self.next_send = 0
-        self.report("Detected Bellflower - Sacred Ordalia Grove. Sending its location check.")
+        self.queue_check(FIRST_BELLFLOWER)
 
     async def send_pending(self):
         ctx = self.ctx

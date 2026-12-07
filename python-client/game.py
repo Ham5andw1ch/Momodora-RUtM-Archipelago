@@ -111,10 +111,14 @@ def item_totals(earned_items):
     return Counter(item for item in earned_items if 0 < item < FINAL_BOSS_CLEAR)
 
 
-async def reconcile_inventory(game, counts):
+async def reconcile_inventory(game, counts, temporary=None, guard=""):
+    temporary = temporary or {}
     for item, quantity in counts.items():
         try:
-            changed = await game.request(f"reconcile {item} {quantity}")
+            command = f"reconcile {item} {quantity}"
+            if item in temporary:
+                command += f" {guard}"
+            changed = await game.request(command)
         except BridgeError as error:
             yield item, str(error)
         else:
@@ -125,7 +129,7 @@ async def reconcile_inventory(game, counts):
 class MunnySync:
     """Synchronize one authenticated team's slot balance with a loaded game."""
 
-    def __init__(self, team, slot, send):
+    def __init__(self, team, slot, send, *, save_sync=False):
         self.key = f"momo4_munny_{team}_{slot}"
         self.send = send
         self.active = True
@@ -133,8 +137,18 @@ class MunnySync:
         self.pending = None
         self.retry_at = 0
         self.deaths = None
+        self.save_sync = save_sync
+        self.save_loaded = False
+        self.sealed_balance = None
+
+    def reconnect(self):
+        self.active = True
+        self.balance = None
+        self.pending = None
 
     def receive(self, command, packet):
+        if not self.active:
+            return
         if command == "Retrieved" and self.key in packet.get("keys", {}):
             value = packet["keys"][self.key]
             if value is None or (type(value) is int and 0 <= value <= 2**31 - 1):
@@ -143,6 +157,8 @@ class MunnySync:
               and self.pending is not None and packet.get("value") == self.pending):
             self.balance = self.pending
             self.pending = None
+            if self.sealed_balance == self.balance:
+                self.sealed_balance = None
 
     async def poll(self, game):
         if not self.active or self.balance is None:
@@ -166,6 +182,36 @@ class MunnySync:
             await self.publish(balance)
         self.deaths = deaths
 
+    async def observe_save(self, game, sample, saved_at_bell):
+        if not self.active or sample.munny is None:
+            return
+        if self.save_loaded:
+            if saved_at_bell:
+                self.sealed_balance = sample.munny
+            return
+        if self.balance is None:
+            return
+
+        balance = self.sealed_balance if self.sealed_balance is not None else self.balance
+        if sample.munny != balance:
+            command = (f"restore-munny {sample.munny} {sample.deaths:.16g} {balance}"
+                       f" {sample.process} {sample.saves:.16g}")
+            if await game.request(command) != "True":
+                return
+        self.save_loaded = True
+
+    async def flush_saved_balance(self):
+        if not self.active or self.balance is None:
+            return
+        if self.pending is not None:
+            if time.monotonic() >= self.retry_at:
+                await self.publish(self.pending)
+        elif self.sealed_balance is not None:
+            if self.sealed_balance == self.balance:
+                self.sealed_balance = None
+            else:
+                await self.publish(self.sealed_balance)
+
     async def publish(self, balance):
         self.pending = balance
         self.retry_at = time.monotonic() + 3
@@ -176,7 +222,7 @@ class MunnySync:
 # Periodic inventory observation and history-gated reconciliation.
 class GameWatcher:
     def __init__(self, earned_items, report, can_restore, item_name=str, audit=None, managed_items=None,
-                 on_restore=None, on_attach=None, munny_sync=None):
+                 on_restore=None, on_attach=None, munny_sync=None, trim_guard=None, temporary_items=None):
         self.earned_items = earned_items
         self.managed_items = managed_items or (lambda: ())
         self.report = report
@@ -201,6 +247,8 @@ class GameWatcher:
         self.on_attach = on_attach
         self.munny_sync = munny_sync or (lambda: None)
         self.last_munny_error = None
+        self.trim_guard = trim_guard or (lambda: "")
+        self.temporary_items = temporary_items or (lambda: ())
         self.announced_deliveries = set()
 
     def note_deliveries(self, items):
@@ -271,7 +319,7 @@ class GameWatcher:
                 self.loaded_on_previous_poll = True
                 self.status("Momodora save loaded." if settled else "Waiting for the loaded save to settle.")
                 munny = self.munny_sync()
-                if munny:
+                if munny and not munny.save_sync:
                     if settled and self.can_restore() and self.bridge_writable is True:
                         try:
                             await munny.poll(game)
@@ -306,11 +354,16 @@ class GameWatcher:
                         self.last_decision = decision
                 if (earned is not None and enabled and settled and not in_conversation
                         and self.bridge_writable is not False and revision == self.inventory_revision):
-                    totals = item_totals(earned)
+                    guard = self.trim_guard()
+                    if guard is None:
+                        return
+                    temporary = item_totals(self.temporary_items())
+                    totals = item_totals(earned) + temporary
                     desired = ",".join(f"{item}:{count}" for item, count in sorted(totals.items())) or "-"
                     try:
                         managed = ",".join(map(str, sorted(self.managed_items()))) or "-"
-                        diff = await game.request(f"trim-inventory {desired} {managed}")
+                        command = f"trim-inventory {desired} {managed}"
+                        diff = await game.request(f"{command} {guard}" if guard else command)
                     except BridgeError as error:
                         self.inventory_state = "Sync blocked"
                         if str(error) != self.last_trim_error:
@@ -325,21 +378,28 @@ class GameWatcher:
                     changed = bool(diff)
                     restored = []
                     failed = False
-                    async for item, error in reconcile_inventory(game, totals):
+                    if revision != self.inventory_revision:
+                        return
+                    async for item, error in reconcile_inventory(game, totals, temporary, guard):
+                        if revision != self.inventory_revision:
+                            return
                         name = self.item_name(item)
                         if error is None:
                             changed = True
-                            if item not in self.announced_deliveries:
-                                restored.append(name)
+                            if item in temporary:
+                                self.report(f"Granted temporary {name} from a queued check.")
+                            else:
+                                if item not in self.announced_deliveries:
+                                    restored.append(name)
+                                self.report(f"Restored {name} from Archipelago.")
                             if self.audit:
-                                self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} result=wrote")
-                            self.report(f"Restored {name}. Save at a bell to keep the change.")
+                                self.audit(f"trace={trace} reconcile item={item} quantity={totals[item]} result=wrote")
                             self.failures.pop(item, None)
                         else:
                             failed = True
                         if error is not None and self.failures.get(item) != error:
                             if self.audit:
-                                self.audit(f"trace={trace} reconcile item={item} quantity={earned.count(item)} error={error}")
+                                self.audit(f"trace={trace} reconcile item={item} quantity={totals[item]} error={error}")
                             self.report(f"Could not restore {name}: {error}")
                             self.failures[item] = error
                     if revision == self.inventory_revision:
