@@ -13,6 +13,7 @@ from Utils import user_path
 
 from . import Momo4World
 from .Items import BASE_OFFSET
+from .game import FINAL_BOSS_CLEAR
 from .Locations import locations_by_region
 from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
 
@@ -25,7 +26,7 @@ ASSETS = {
     "/map.css": ("map.css", "text/css"),
     "/map.js": ("map.js", "text/javascript"),
     "/map-topology.js": ("map-topology.js", "text/javascript"),
-    "/room-mapping.js": ("room-mapping.js", "text/javascript"),
+    "/area-colors.json": ("area-colors.json", "application/json"),
     "/rooms.json": ("rooms.json", "application/json"),
     "/map-pieces.json": ("map-pieces.json", "application/json"),
 }
@@ -108,7 +109,6 @@ class ProgressMap:
             if self.runner is None:
                 app = web.Application(client_max_size=128 * 1024)
                 app.router.add_put("/palette.json", self.set_palette)
-                app.router.add_put("/room-mapping.json", self.set_room_mapping)
                 app.router.add_get("/{path:.*}", self.respond)
                 runner = web.AppRunner(app, access_log=None)
                 await runner.setup()
@@ -146,7 +146,7 @@ class ProgressMap:
             collected = code in ctx.checked_locations
             logic = None
             if ctx.history_ready and location is not None and not collected:
-                logic = "in" if code in in_logic else "out"
+                logic = "in" if code in in_logic or code in tricks else "out"
             checks.append({
                 "id": code,
                 "source": code - BASE_OFFSET if location else None,
@@ -156,12 +156,19 @@ class ProgressMap:
                 "logic": logic,
                 "trick": GARDEN_SKIP if code in tricks and not collected else None,
             })
+        inventory = Counter(
+            self.graph.item_names[entry.item] for entry in ctx.items_received
+            if entry.item in self.graph.item_names and entry.item != BASE_OFFSET + FINAL_BOSS_CLEAR
+        ) if ctx.history_ready else None
         return {
             "status": "connected" if ctx.history_ready else "syncing",
             "session": str(hash(ctx.room_scope())),
+            "slot_name": ctx.auth or ctx.player_names.get(ctx.slot) or str(ctx.slot),
+            "seed_name": ctx.server_seed_name,
+            "inventory": [{"name": name, "quantity": inventory[name]}
+                          for name in sorted(inventory, key=str.casefold)] if inventory is not None else None,
             "current_room": ctx.current_room,
-            "position_session": ctx.position_session,
-            "room_transitions": list(ctx.room_transitions),
+            "visited_rooms": sorted(ctx.visited_rooms),
             "regions": self.graph.regions,
             "checks": checks,
         }
@@ -178,7 +185,9 @@ class ProgressMap:
 
     @staticmethod
     def valid_palette(colors):
-        return (isinstance(colors, dict) and colors.keys() <= PALETTE_KEYS
+        areas = json.loads(pkgutil.get_data(__package__, "tracker_web/area-colors.json"))
+        keys = PALETTE_KEYS | {f"area:{area}" for area in areas}
+        return (isinstance(colors, dict) and colors.keys() <= keys
                 and all(isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)
                         for color in colors.values()))
 
@@ -290,8 +299,6 @@ class ProgressMap:
             except (OSError, ValueError):
                 colors = {}
             return web.json_response(colors if self.valid_palette(colors) else {}, headers=headers)
-        if request.path == "/room-mapping.json":
-            return web.json_response(self.read_mapping(), headers=headers)
         if request.path == "/state.json":
             return web.json_response(self.snapshot(), headers=headers)
         if request.path not in ASSETS:

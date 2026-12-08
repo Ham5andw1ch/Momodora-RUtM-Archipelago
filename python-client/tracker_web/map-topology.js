@@ -1,17 +1,4 @@
 // The source art uses white walls, gray doorposts, and a gold save bell.
-const areaFills = new Map([
-  ["Sacred Ordalia Grove", "#009321"],
-  ["Frore Ciele", "#45989c"],
-  ["Karst City", "#284662"],
-  ["Forlorn Monastery", "#283644"],
-  ["Whiteleaf Memorial Park", "#69705a"],
-  ["Subterranean Grave", "#60152c"],
-  ["Cinder Chambers", "#ad6c19"],
-  ["Royal Pinacotheca", "#2a0b15"],
-  ["Karst Castle", "#21211f"],
-  ["Castle bridge", "#df2424"],
-]);
-
 const sourceAreas = new Map([
   ["#009321", "Sacred Ordalia Grove"],
   ["#284662", "Karst City"],

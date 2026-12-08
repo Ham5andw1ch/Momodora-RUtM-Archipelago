@@ -3,87 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Momodora Progress Map</title>
+<title>Momodora RUtM AP Tracker</title>
 <link rel="stylesheet" href="/map.css">
 <script defer src="/map-topology.js"></script>
-<script defer src="/room-mapping.js"></script>
 <script defer src="/map.js"></script>
 </head>
 <body>
 <main>
   <header>
-    <div><h1>Momodora Progress Map</h1><p id="connection" role="status">Connecting to the Momodora client…</p></div>
-    <div>
-      <div id="current-room" role="status" hidden></div>
-      <div id="progress" aria-live="polite"></div>
-    </div>
+    <div><h1>Momodora RUtM AP Tracker</h1><p id="connection" role="status">Connecting to the Momodora client…</p></div>
+    <details id="settings" class="settings">
+      <summary aria-label="Settings" title="Settings">☰</summary>
+      <div class="settings-panel">
+        <h2>Settings</h2>
+        <label class="settings-option"><input id="show-room-numbers" type="checkbox"> Show Room Numbers</label>
+        <form id="palette">
+          <section aria-labelledby="check-colors-title">
+            <h3 id="check-colors-title">Check colors</h3>
+            <label>Collected <input type="color" name="collected"></label>
+            <label>In logic <input type="color" name="in"></label>
+            <label>Out of logic <input type="color" name="out"></label>
+            <label>Movement exploit <input type="color" name="trick"></label>
+            <label>Logic unavailable <input type="color" name="unknown"></label>
+          </section>
+          <section aria-labelledby="area-colors-title">
+            <h3 id="area-colors-title">Map area colors</h3>
+            <div id="area-colors"></div>
+          </section>
+          <div class="palette-actions">
+            <button type="submit" disabled>Save colors</button>
+            <button id="reset-palette" type="button" disabled>Restore defaults</button>
+          </div>
+          <span id="palette-status" role="status"></span>
+        </form>
+      </div>
+    </details>
   </header>
-  <div class="legend" aria-label="Map legend">
-    <span class="collected">Collected</span><span class="in">In logic</span>
-    <span class="out">Out of logic</span><span class="trick">Movement exploit</span>
-    <span class="unknown">Logic unavailable</span>
-    <span class="bell">Save bell</span>
-  </div>
-  <details class="palette">
-    <summary>Check colors</summary>
-    <form id="palette">
-      <label>Collected <input type="color" name="collected"></label>
-      <label>In logic <input type="color" name="in"></label>
-      <label>Out of logic <input type="color" name="out"></label>
-      <label>Movement exploit <input type="color" name="trick"></label>
-      <label>Logic unavailable <input type="color" name="unknown"></label>
-      <button type="submit">Save colors</button>
-      <button id="reset-palette" type="button">Restore defaults</button>
-      <span id="palette-status" role="status"></span>
-    </form>
-  </details>
   <div class="layout">
+    <aside class="player-panel" aria-label="Player">
+      <dl class="player-stats">
+        <div><dt>Slot:</dt><dd id="slot-name">—</dd></div>
+        <div><dt>Seed:</dt><dd id="seed-name">—</dd></div>
+        <div><dt>Checks:</dt><dd id="check-count">—</dd></div>
+        <div><dt>Map Explored:</dt><dd id="map-percent">—</dd></div>
+      </dl>
+      <section aria-labelledby="inventory-title">
+        <h2 id="inventory-title">Inventory</h2>
+        <p id="inventory-status">Connect to a slot.</p>
+        <ul id="player-inventory" class="inventory-list"></ul>
+      </section>
+    </aside>
     <section class="map-panel" aria-label="Room map">
       <div class="map-controls">
-        <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+        <label><input id="show-whole-map" type="checkbox"> Show whole map</label>
         <label><input id="follow-player" type="checkbox"> Follow player</label>
-        <button id="fit" type="button">Fit map</button>
-        <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-        <label><input id="inspect-pieces" type="checkbox"> Inspect pieces</label>
-        <label><input id="map-rooms" type="checkbox" disabled> Map rooms</label>
-        <button id="restore-pieces" type="button" disabled>Restore pieces</button>
+        <span id="current-room" role="status" hidden></span>
       </div>
-      <section id="room-mapping" aria-label="Room mapping" hidden>
-        <p>Select any tile in a room to assign its number. A question mark marks a suggested room.</p>
-        <p id="mapping-tally" aria-live="polite"></p>
-        <button type="button" id="mapping-accept-all" disabled>Confirm all suggestions</button>
-        <button type="button" id="mapping-export">Export mapping JSON</button>
-        <button type="button" id="mapping-retry" hidden>Retry save</button>
-        <span id="mapping-status" role="status"></span>
-        <form id="mapping-editor" hidden>
-          <strong id="mapping-tile"></strong>
-          <label>Room number <input id="mapping-room" type="number" min="0" max="2147483647" step="1"></label>
-          <button id="mapping-assign" type="submit">Assign room</button>
-          <button type="button" id="mapping-clear" hidden>Reset assignment</button>
-          <button type="button" id="mapping-use-live">Assign current room</button>
-          <button type="button" id="mapping-accept" hidden></button>
-          <button type="button" id="mapping-dismiss" hidden>Dismiss suggestion</button>
-          <button type="button" id="mapping-exits">Edit exits</button>
-          <button type="button" id="mapping-reset-exits" hidden>Use shape exits</button>
-          <button type="button" id="mapping-save-exits" hidden></button>
-          <button type="button" id="mapping-cancel-exits" hidden>Cancel exit editing</button>
-          <p id="mapping-exit-help" hidden>Select every destination tile you can reach directly from this room, then save the complete list.</p>
-        </form>
-      </section>
-      <details class="area-key"><summary>Map area colors</summary><div id="area-legend" class="legend"></div></details>
       <p id="map-error" role="status" hidden></p>
-      <div class="map-scroll" tabindex="0" aria-label="Scrollable room map">
-        <div id="map">
-          <svg id="map-pieces" viewBox="0 0 4960 2480" aria-label="Momodora room map"></svg>
-          <div id="markers"></div>
+      <div class="map-window">
+        <div class="map-navigation" role="group" aria-label="Map navigation">
+          <button id="fit" type="button">Fit map</button>
+          <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
         </div>
+        <div class="map-scroll" tabindex="0" aria-label="Scrollable room map">
+          <div id="map">
+            <svg id="map-pieces" viewBox="0 0 4960 2480" aria-label="Momodora room map"></svg>
+            <div id="markers"></div>
+          </div>
+        </div>
+      </div>
+      <div class="legend map-legend" aria-label="Map legend">
+        <span class="collected">Collected</span><span class="in">In logic</span>
+        <span class="out">Out of logic</span><span class="trick">Movement exploit</span>
+        <span class="unknown">Logic unavailable</span>
+        <span class="bell">Save bell</span>
       </div>
     </section>
     <section class="checks" aria-labelledby="checks-title">
       <h2 id="checks-title">Item checks</h2>
       <div class="filters" id="filters" hidden>
         <label>Region <select id="region"><option value="">All regions</option></select></label>
-        <label><input id="missing-only" type="checkbox"> Show missing only</label>
+        <div class="check-toggles">
+          <label><input id="show-collected" type="checkbox"> Show Collected</label>
+          <label><input id="show-out-of-logic" type="checkbox"> Show Out of Logic</label>
+        </div>
       </div>
       <ul id="checks"></ul>
     </section>

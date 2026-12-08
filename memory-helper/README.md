@@ -140,3 +140,7 @@ The beta ZIP produced by the root `./build.sh` contains `MomodoraBridge/Momodora
 The `reconcile` command returns `FlagOnly` when it repairs a Garden, Cinder,
 or Monastery Key door flag while the player already has the key. Item restores
 return `True`, and commands that make no change return `False`.
+
+The Choir hand-in marks Soft Tissue spent using the native 1.07 save-state
+entry 152 (offset `0x980`). The bridge skips restoration and trims lingering
+copies from inventory and equipment when this flag is set.

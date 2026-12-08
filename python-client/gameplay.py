@@ -211,11 +211,7 @@ class Gameplay:
             sample = Snapshot.parse(await game.request("gameplay save-sync" if munny else "gameplay"))
             prior = self.previous
             if ctx.room_scope() == scope:
-                continuous = (
-                    prior is not None and prior.process == sample.process and prior.deaths == sample.deaths
-                    and 0 < prior.health and 0 < sample.health and prior.saves <= sample.saves
-                )
-                await ctx.publish_room(sample.room if sample.room >= 0 else None, continuous=continuous)
+                await ctx.publish_room(sample.room if sample.room >= 0 else None)
             saved_at_bell = (
                 prior is not None and sample.process == prior.process and sample.health > 0
                 and sample.saves > prior.saves and sample.deaths <= prior.deaths

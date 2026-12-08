@@ -1,16 +1,15 @@
 const map = document.querySelector("#map");
 const mapPieces = document.querySelector("#map-pieces");
-const roomMapping = new RoomMapping(mapPieces);
-const inspectPieces = document.querySelector("#inspect-pieces");
-const restorePieces = document.querySelector("#restore-pieces");
+const showRoomNumbers = document.querySelector("#show-room-numbers");
+const showWholeMap = document.querySelector("#show-whole-map");
 const followPlayer = document.querySelector("#follow-player");
 const viewport = document.querySelector(".map-scroll");
 const markers = document.querySelector("#markers");
 const list = document.querySelector("#checks");
 const regionFilter = document.querySelector("#region");
-const missingOnly = document.querySelector("#missing-only");
+const showCollected = document.querySelector("#show-collected");
+const showOutOfLogic = document.querySelector("#show-out-of-logic");
 const connection = document.querySelector("#connection");
-const progress = document.querySelector("#progress");
 const mapError = document.querySelector("#map-error");
 const mapWidth = 4960;
 const mapHeight = 2480;
@@ -20,9 +19,11 @@ const bellTops = new Map();
 const highlighted = new Map();
 const dots = new Map();
 const rows = new Map();
+let topology;
 let roomPieces = {};
 let sourceRooms = {};
 let snapshot;
+let visitedRooms = new Set();
 let lastSnapshot;
 let selected;
 let zoom = 1;
@@ -41,17 +42,14 @@ function svgElement(tag, attributes) {
   return node;
 }
 
-function renderPieces({colors, pieces}) {
+function areaProperty(area) {
+  return `--area-${area.toLowerCase().replaceAll(" ", "-")}`;
+}
+
+function renderPieces({colors, pieces}, areaColors) {
   const bellColorIndex = colors.indexOf(bellColor);
   bellTops.clear();
-  const topology = mapTopology({colors, pieces}, roomPieces);
-  roomMapping.topology = topology;
-  const areaLegend = document.querySelector("#area-legend");
-  for (const [area, color] of areaFills) {
-    const label = element("span", area, "area-swatch");
-    label.style.setProperty("--area-color", color);
-    areaLegend.append(label);
-  }
+  topology = mapTopology({colors, pieces}, roomPieces);
   const fragment = document.createDocumentFragment();
   for (const [left, top, rectangles] of pieces) {
     const key = `${left},${top}`;
@@ -60,35 +58,33 @@ function renderPieces({colors, pieces}) {
     const piece = svgElement("g", {class: "piece", transform: `translate(${left} ${top})`});
     const bell = rectangles.find(([color]) => color === bellColorIndex);
     if (bell && group.anchor === key) bellTops.set(String(room), top + bell[2]);
-    const label = room === undefined ? `Map piece at ${left}, ${top}` : `Room ${room}`;
-    const description = [label, group.area, bell && "save bell"].filter(Boolean).join(", ");
-    piece.dataset.description = description;
-    piece.dataset.tile = `${left},${top}`;
+    piece.dataset.tile = key;
     if (room !== undefined) piece.dataset.room = room;
-    if (group.area) piece.dataset.area = group.area;
     const art = svgElement("g", {class: "piece-art"});
     for (const [color, x, y, width, height] of rectangles) {
       const source = colors[color];
-      const fill = sourceAreas.has(source) ? areaFills.get(group.area) ?? source : source;
+      const areaColor = sourceAreas.has(source) ? areaColors[group.area] : undefined;
+      const fill = areaColor ? `var(${areaProperty(group.area)}, ${areaColor})` : source;
       art.append(svgElement("rect", {x, y, width, height, fill}));
     }
-    const boundary = svgElement("rect", {class: "piece-boundary", width: pieceSize, height: pieceSize});
-    const title = svgElement("title", {});
-    title.textContent = description;
-    boundary.append(title);
-    piece.append(art, boundary);
-    const roomLabel = svgElement("text", {class: "piece-label", x: pieceSize / 2, y: 22});
-    roomLabel.textContent = room ?? "";
-    piece.append(roomLabel);
+    piece.append(art);
     fragment.append(piece);
   }
   mapPieces.replaceChildren(fragment);
 }
 
-function togglePiece(piece) {
-  const hidden = piece.classList.toggle("is-hidden");
-  piece.setAttribute("aria-pressed", String(!hidden));
-  restorePieces.disabled = !mapPieces.querySelector(".is-hidden");
+function togglePiece(piece, hidden = !piece.classList.contains("is-hidden")) {
+  piece.classList.toggle("is-hidden", hidden);
+}
+
+function roomVisible(room) {
+  return showWholeMap.checked || visitedRooms.has(Number(room));
+}
+
+function renderExploration() {
+  for (const piece of mapPieces.children) {
+    togglePiece(piece, !roomVisible(piece.dataset.room));
+  }
 }
 
 function checkState(check) {
@@ -113,9 +109,8 @@ function setZoom(value, center = true) {
 
 function playerGroup() {
   const room = snapshot?.current_room;
-  if (!Number.isInteger(room) || !roomMapping.topology) return;
-  return roomMapping.groupForRoom(room)
-    ?? [...roomMapping.topology.groups.values()].find(group => roomMapping.markedRoom(group) === room);
+  if (!Number.isInteger(room) || !topology || !roomPieces[room]) return;
+  return topology.tiles.get(roomPieces[room].join(","))?.group;
 }
 
 function updateFollowPlayer() {
@@ -123,7 +118,7 @@ function updateFollowPlayer() {
   if (group === followedGroup) return;
   followedGroup = group;
   if (!group) return;
-  const tiles = group.tiles.map(key => roomMapping.topology.tiles.get(key));
+  const tiles = group.tiles.map(key => topology.tiles.get(key));
   const x = (Math.min(...tiles.map(tile => tile.left)) + Math.max(...tiles.map(tile => tile.left)) + pieceSize) / 2;
   const y = (Math.min(...tiles.map(tile => tile.top)) + Math.max(...tiles.map(tile => tile.top)) + pieceSize) / 2;
   if (zoom === 1) setZoom(2.25, false);
@@ -151,7 +146,7 @@ function selectCheck(check, fromMap) {
 }
 
 function mappedRooms(check) {
-  return [sourceRooms[check.source]].flat().filter(room => roomPieces[room]);
+  return [sourceRooms[check.source]].flat().filter(room => roomPieces[room] && roomVisible(room));
 }
 
 function renderChecks() {
@@ -164,7 +159,9 @@ function renderChecks() {
     regionFilter.dataset.regions = JSON.stringify(regionNames);
   }
   const visible = checks.filter(check =>
-    (!regionFilter.value || check.region === regionFilter.value) && (!missingOnly.checked || !check.collected));
+    (showWholeMap.checked || mappedRooms(check).length > 0) &&
+    (!regionFilter.value || check.region === regionFilter.value) &&
+    (check.collected ? showCollected.checked : showOutOfLogic.checked || check.logic !== "out"));
   const groups = new Map();
   for (const check of visible) {
     for (const room of mappedRooms(check)) {
@@ -194,7 +191,8 @@ function renderChecks() {
       dot.dataset.checkId = check.id;
       dot.dataset.room = String(room);
       const shared = mappedRooms(check).length > 1 ? " · Shared shop check" : "";
-      dot.title = `${check.name} · Room ${room} · ${label}${shared}`;
+      const roomLabel = showRoomNumbers.checked ? ` · Room ${room}` : "";
+      dot.title = `${check.name}${roomLabel} · ${label}${shared}`;
       dot.setAttribute("aria-label", dot.title);
       dot.setAttribute("aria-pressed", String(check.id === selected));
       if (highlighted.has(check.id)) dot.classList.add("recent");
@@ -214,10 +212,13 @@ function renderChecks() {
     name.setAttribute("aria-pressed", String(check.id === selected));
     name.addEventListener("click", () => selectCheck(check, false));
     const rooms = mappedRooms(check);
-    let roomLabel = "No map pin";
-    if (rooms.length === 1) roomLabel = `room ${rooms[0]}`;
-    if (rooms.length > 1) roomLabel = `shared shop check · rooms ${rooms.join(", ")}`;
-    row.append(name, element("span", `${check.region} · ${roomLabel}`, "check-room"),
+    const details = [check.region];
+    if (!rooms.length) details.push("No map pin");
+    if (rooms.length > 1) details.push("Shared shop check");
+    if (showRoomNumbers.checked && rooms.length) {
+      details.push(rooms.length === 1 ? `Room ${rooms[0]}` : `Rooms ${rooms.join(", ")}`);
+    }
+    row.append(name, element("span", details.join(" · "), "check-room"),
       element("span", label, `check-state ${style}`));
     if (highlighted.has(check.id)) row.classList.add("recent");
     list.append(row);
@@ -229,19 +230,45 @@ function renderChecks() {
   if (focusInList) rows.get(Number(focusData.checkId))?.focus({preventScroll: true});
 }
 
+function renderPlayer() {
+  const {slot_name, seed_name, checks = [], inventory, status} = snapshot ?? {};
+  const connected = status === "connected" || status === "syncing";
+  document.querySelector("#slot-name").textContent = slot_name || "—";
+  document.querySelector("#seed-name").textContent = seed_name || "—";
+  document.querySelector("#check-count").textContent = connected
+    ? `${checks.filter(check => check.collected).length} / ${checks.length}` : "—";
+  const rooms = Object.keys(roomPieces);
+  const explored = rooms.filter(room => visitedRooms.has(Number(room))).length;
+  document.querySelector("#map-percent").textContent = connected && rooms.length
+    ? `${(100 * explored / rooms.length).toFixed(1)}%` : "—";
+
+  const inventoryStatus = document.querySelector("#inventory-status");
+  inventoryStatus.hidden = Boolean(inventory?.length);
+  inventoryStatus.textContent = !connected ? "Connect to a slot."
+    : !inventory ? "Syncing inventory…" : "No items received.";
+  const inventoryList = document.querySelector("#player-inventory");
+  inventoryList.replaceChildren(...(inventory ?? []).map(({name, quantity}) => {
+    const item = element("li", "");
+    item.append(element("span", name));
+    if (quantity > 1) item.append(element("span", `×${quantity}`, "inventory-quantity"));
+    return item;
+  }));
+}
+
 function render() {
-  const {checks, status, current_room: room} = snapshot;
+  const {status, current_room: room} = snapshot ?? {status: "disconnected"};
+  renderPlayer();
+  renderExploration();
   const currentRoom = document.querySelector("#current-room");
-  currentRoom.hidden = status === "disconnected";
-  currentRoom.textContent = Number.isInteger(room) ? `Current room: ${room}` : "Current room unavailable";
+  currentRoom.hidden = !showRoomNumbers.checked || status === "disconnected";
+  currentRoom.textContent = Number.isInteger(room) ? `Current Room: ${room}` : "Current Room: Unavailable";
   document.querySelector("#filters").hidden = status === "disconnected";
   if (status === "disconnected") {
     connection.textContent = "Connect the Momodora client to an Archipelago slot.";
-    progress.textContent = "";
   } else {
-    connection.textContent = status === "syncing" ? "Syncing slot inventory…" : "Connected to Archipelago";
-    const collected = checks.filter(check => check.collected).length;
-    progress.textContent = `${collected} / ${checks.length} collected · ${checks.length - collected} missing`;
+    connection.textContent = snapshot.preview ? "Preview · sample data"
+      : status === "syncing" ? "Syncing slot inventory…" : "Connected to Archipelago";
+
   }
   renderChecks();
 }
@@ -267,9 +294,9 @@ async function refresh() {
     }
     const fingerprint = JSON.stringify(next);
     snapshot = next;
-    roomMapping.observe(next);
-    updateFollowPlayer();
+    visitedRooms = new Set(next.visited_rooms ?? []);
     if (fingerprint !== lastSnapshot || expired) render();
+    updateFollowPlayer();
     lastSnapshot = fingerprint;
   } catch {
     connection.textContent = "Map updates unavailable. Retrying…";
@@ -281,45 +308,13 @@ async function refresh() {
   }
 }
 
-function updatePieceControls() {
-  const inspecting = inspectPieces.checked || roomMapping.enabled.checked;
-  mapPieces.classList.toggle("inspecting", inspecting);
-  for (const piece of mapPieces.children) {
-    if (inspecting) {
-      piece.setAttribute("tabindex", "0");
-      piece.setAttribute("role", "button");
-      piece.setAttribute("aria-label", piece.dataset.description);
-      if (!roomMapping.enabled.checked) piece.setAttribute("aria-pressed", String(!piece.classList.contains("is-hidden")));
-      else piece.removeAttribute("aria-pressed");
-    } else {
-      for (const name of ["tabindex", "role", "aria-label", "aria-pressed"]) piece.removeAttribute(name);
-    }
-  }
-}
-inspectPieces.addEventListener("change", updatePieceControls);
-roomMapping.enabled.addEventListener("change", updatePieceControls);
-function activatePiece(piece) {
-  if (roomMapping.enabled.checked) roomMapping.select(piece);
-  else if (inspectPieces.checked) togglePiece(piece);
-}
-mapPieces.addEventListener("click", event => {
-  const piece = event.target.closest(".piece");
-  if (piece) activatePiece(piece);
-});
-mapPieces.addEventListener("keydown", event => {
-  if ((inspectPieces.checked || roomMapping.enabled.checked) && ["Enter", " "].includes(event.key) && event.target.matches(".piece")) {
-    event.preventDefault();
-    activatePiece(event.target);
-  }
-});
-restorePieces.addEventListener("click", () => {
-  for (const piece of mapPieces.querySelectorAll(".is-hidden")) togglePiece(piece);
-  inspectPieces.focus();
-});
 document.querySelector("#zoom-out").addEventListener("click", () => setZoom(zoom / 1.5));
 document.querySelector("#fit").addEventListener("click", () => setZoom(1, false));
 document.querySelector("#zoom-in").addEventListener("click", () => setZoom(zoom * 1.5));
-missingOnly.addEventListener("change", renderChecks);
+showRoomNumbers.addEventListener("change", render);
+showWholeMap.addEventListener("change", render);
+showCollected.addEventListener("change", renderChecks);
+showOutOfLogic.addEventListener("change", renderChecks);
 regionFilter.addEventListener("change", renderChecks);
 setZoom(1, false);
 async function loadMapData(path) {
@@ -328,79 +323,103 @@ async function loadMapData(path) {
   return response.json();
 }
 
-inspectPieces.disabled = true;
-Promise.all([loadMapData("/rooms.json"), loadMapData("/map-pieces.json")])
-  .then(([{rooms, sources}, pieces]) => {
+Promise.all([loadMapData("/rooms.json"), loadMapData("/map-pieces.json"), loadMapData("/area-colors.json")])
+  .then(([{rooms, sources}, pieces, areaColors]) => {
     roomPieces = rooms;
     sourceRooms = sources;
-    renderPieces(pieces);
-    inspectPieces.disabled = false;
-    roomMapping.load().then(updateFollowPlayer);
-    renderChecks();
+    configurePalette(areaColors);
+    renderPieces(pieces, areaColors);
+    render();
+    updateFollowPlayer();
   })
   .catch(() => { mapError.hidden = false; mapError.textContent = "Map layout unavailable."; });
 refresh();
 
-const palette = document.querySelector("#palette");
-const paletteInputs = [...palette.querySelectorAll('input[type="color"]')];
-const paletteButtons = [...palette.querySelectorAll("button")];
-const paletteStatus = document.querySelector("#palette-status");
-const rootStyle = document.documentElement.style;
-const defaultStyles = getComputedStyle(document.documentElement);
-const defaultColors = Object.fromEntries(paletteInputs.map(input => [
-  input.name, defaultStyles.getPropertyValue(`--check-${input.name}`).trim(),
-]));
-
-function applyPalette(colors) {
-  for (const input of paletteInputs) {
-    input.value = colors[input.name] ?? defaultColors[input.name];
-    rootStyle.setProperty(`--check-${input.name}`, input.value);
-  }
-}
-
-async function savePalette(colors, message) {
-  for (const button of paletteButtons) button.disabled = true;
-  paletteStatus.textContent = "Saving…";
-  try {
-    const response = await fetch("/palette.json", {
-      method: "PUT",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(colors),
-    });
-    if (!response.ok) throw new Error("Palette write failed");
-    paletteStatus.textContent = message;
-  } catch {
-    paletteStatus.textContent = "Could not save colors. Try again.";
-  } finally {
-    for (const button of paletteButtons) button.disabled = false;
-  }
-}
-
-applyPalette({});
-for (const input of paletteInputs) {
-  input.disabled = true;
-  input.addEventListener("input", () => {
-    rootStyle.setProperty(`--check-${input.name}`, input.value);
-    paletteStatus.textContent = "";
-  });
-}
-for (const button of paletteButtons) button.disabled = true;
-fetch("/palette.json")
-  .then(response => {
-    if (!response.ok) throw new Error("Palette unavailable");
-    return response.json();
-  })
-  .then(applyPalette)
-  .catch(() => { paletteStatus.textContent = "Could not load saved colors."; })
-  .finally(() => {
-    for (const control of [...paletteInputs, ...paletteButtons]) control.disabled = false;
-  });
-palette.addEventListener("submit", event => {
-  event.preventDefault();
-  const colors = Object.fromEntries(paletteInputs.map(input => [input.name, input.value]));
-  savePalette(colors, "Colors saved.");
+const settings = document.querySelector("#settings");
+document.addEventListener("click", event => {
+  if (settings.open && !settings.contains(event.target)) settings.open = false;
 });
-document.querySelector("#reset-palette").addEventListener("click", () => {
+settings.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !settings.open) return;
+  settings.open = false;
+  settings.querySelector("summary").focus();
+});
+
+function configurePalette(areaColors) {
+  const palette = document.querySelector("#palette");
+  const areaInputs = document.querySelector("#area-colors");
+  for (const area of Object.keys(areaColors)) {
+    const label = element("label", area);
+    const input = document.createElement("input");
+    input.type = "color";
+    input.name = `area:${area}`;
+    label.append(input);
+    areaInputs.append(label);
+  }
+  const paletteInputs = [...palette.querySelectorAll('input[type="color"]')];
+  const paletteButtons = [...palette.querySelectorAll("button")];
+  const paletteStatus = document.querySelector("#palette-status");
+  const rootStyle = document.documentElement.style;
+  const defaultStyles = getComputedStyle(document.documentElement);
+  function colorProperty(name) {
+    return name.startsWith("area:") ? areaProperty(name.slice(5)) : `--check-${name}`;
+  }
+
+  const defaultColors = Object.fromEntries(paletteInputs.map(({name}) => [
+    name, name.startsWith("area:") ? areaColors[name.slice(5)] : defaultStyles.getPropertyValue(colorProperty(name)).trim(),
+  ]));
+
+  function applyPalette(colors) {
+    for (const input of paletteInputs) {
+      input.value = colors[input.name] ?? defaultColors[input.name];
+      rootStyle.setProperty(colorProperty(input.name), input.value);
+    }
+  }
+
+  async function savePalette(colors, message) {
+    for (const button of paletteButtons) button.disabled = true;
+    paletteStatus.textContent = "Saving…";
+    try {
+      const response = await fetch("/palette.json", {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(colors),
+      });
+      if (!response.ok) throw new Error("Palette write failed");
+      paletteStatus.textContent = message;
+    } catch {
+      paletteStatus.textContent = "Could not save colors. Try again.";
+    } finally {
+      for (const button of paletteButtons) button.disabled = false;
+    }
+  }
+
   applyPalette({});
-  savePalette({}, "Default colors restored.");
-});
+  for (const input of paletteInputs) {
+    input.disabled = true;
+    input.addEventListener("input", () => {
+      rootStyle.setProperty(colorProperty(input.name), input.value);
+      paletteStatus.textContent = "";
+    });
+  }
+  for (const button of paletteButtons) button.disabled = true;
+  fetch("/palette.json")
+    .then(response => {
+      if (!response.ok) throw new Error("Palette unavailable");
+      return response.json();
+    })
+    .then(applyPalette)
+    .catch(() => { paletteStatus.textContent = "Could not load saved colors."; })
+    .finally(() => {
+      for (const control of [...paletteInputs, ...paletteButtons]) control.disabled = false;
+    });
+  palette.addEventListener("submit", event => {
+    event.preventDefault();
+    const colors = Object.fromEntries(paletteInputs.map(input => [input.name, input.value]));
+    savePalette(colors, "Colors saved.");
+  });
+  document.querySelector("#reset-palette").addEventListener("click", () => {
+    applyPalette({});
+    savePalette({}, "Default colors restored.");
+  });
+}

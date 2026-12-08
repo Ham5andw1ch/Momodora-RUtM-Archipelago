@@ -67,7 +67,6 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.poll(loaded=False)
         self.assertEqual([call.args for call in self.ctx.publish_room.await_args_list],
                          [(0,), (183,), (None,)])
-        self.assertEqual(self.ctx.publish_room.await_args_list[1].kwargs, {"continuous": True})
 
     async def test_native_pickup_text_preloads_and_clears_when_sync_pauses(self):
         await self.poll()

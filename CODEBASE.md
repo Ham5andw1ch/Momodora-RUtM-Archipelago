@@ -39,7 +39,7 @@ flowchart LR
 
 The optional startup proxy launches the bridge beside the game. It is an alternative to starting `Momodora.MemoryHost.exe` manually; it does not change the Python-side protocol.
 
-The gameplay watcher publishes the exact game room ID to Archipelago. The browser tracker displays the server-confirmed value through the client’s loopback endpoint. Its temporary room mapping mode uses confirmed transitions and exits derived from the map artwork to suggest room coordinates for export. Wide openings join tiles into a room, and the tracker colors those tiles by area.
+The live tracker reports position and stores visited rooms in Archipelago by team and slot. The browser defaults to explored rooms and their checks. The standalone preview serves the same view with sample data.
 
 ## Area guides
 

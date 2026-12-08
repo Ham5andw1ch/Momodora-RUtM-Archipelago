@@ -69,6 +69,10 @@ The inventory watcher passes the slot's managed and received item IDs to the
 bridge. In a key's door room, the bridge uses those IDs to clear stale flags
 for unreceived randomized keys during the inventory trim transaction.
 
+The bridge honors Choir’s Soft Tissue hand-in flag during inventory trim
+and restoration. This consumes the in-game item while preserving receipt
+history for Archipelago logic. Reloads use the flag from the loaded save.
+
 To handle an early Soft Tissue grant that suppresses the vanilla pickup, the
 gameplay watcher checks the slot's received items and live inventory and
 equipment. It can report the pending check if the player holds the received
@@ -166,6 +170,11 @@ The repository's `./build.sh` forwards its arguments to `build_apworld.py`. The 
 
 ## Progress map
 
+`LIVE_MAP_ENABLED` enables the launcher entry point, live tracker server,
+and Archipelago position publishing. The local `tracker_web/preview.py`
+server serves the current source assets and sample state without caching.
+It uses no Archipelago or game connection and holds palette changes in memory.
+
 [tracker.py](tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
 on an ephemeral loopback port. The browser polls once per second. The server
 starts on demand from the client and closes on client shutdown. The map
@@ -204,11 +213,15 @@ Vitality Fragment pins use the room pieces for 199 and 210, respectively.
 Ivory Bug 2 is on the western piece (room 214) and Ivory Bug 3 is one piece
 east (room 213).
 The APWorld bundles the coordinate
-table, UI assets, [license notices](../TRACKER-NOTICES.md), and
+table with all 241 room shapes mapped, UI assets, [license notices](../TRACKER-NOTICES.md), and
 [`map-pieces.json`](tracker_web/map-pieces.json). Each occupied 64 × 64 grid
 piece stores its origin and a list of colored rectangles. The browser draws
-each piece as an independent SVG group. Checking **Inspect pieces** exposes
-the grid and labels pieces with known game room IDs.
+each piece as an SVG group and uses the room topology for area colors and
+map navigation. Tile visibility remains available to future live exploration
+tracking through `togglePiece`. The floating fit and zoom controls stay above the scrolling map. The
+page-level settings menu contains the check palette, area colors, and a room
+number toggle for the toolbar readout and checks. The legend sits below
+the map.
 To regenerate the data with Pillow, run
 `python3 python-client/tracker_web/vectorize_map.py /path/to/map_full.png`
 using the map credited in the notices.
@@ -218,7 +231,9 @@ Room 191 uses the piece at `(3888, 2216)`. The Cinder Key,
 Vitality Fragment 1, and Ivory Bug 2 checks share that room ID.
 
 The palette uses shared CSS variables for map pins, legend swatches, and the
-check list. The loopback client validates and saves color overrides to
+check list. Area colors use separate variables for SVG room interiors, with
+defaults in `tracker_web/area-colors.json`. Both sets of overrides share the
+existing palette endpoint. The loopback client validates and saves color overrides to
 `momodora-map/palette.json` in the Archipelago user data folder. The settings
 survive the tracker opening on a new port.
 
@@ -230,8 +245,8 @@ room shapes. Matching narrow openings between gray doorposts connect two
 rooms, and closed or mismatched edges are treated as walls. Each room keeps
 its existing check-pin anchor from `rooms.json`. **Follow player** scrolls to
 the center of the whole room shape when enabled and when the live mapped
-position changes. It uses bundled or locally annotated room IDs and
-resumes when a mapped room becomes available.
+position changes. It uses bundled room IDs and resumes when a mapped room
+becomes available.
 
 The artwork’s interior palette identifies the areas. Sacred Ordalia Grove
 and Frore Ciele share a source fill, so the tracker distinguishes them by
@@ -239,25 +254,23 @@ door distance from known room IDs within the shared color. The room shape
 gets a single area fill while walls, doorposts, and save bells retain their
 original colors.
 
-The gameplay watcher marks room changes continuous when consecutive loaded
-samples share a process and death count, stay alive, and show no save rollback.
-The client keeps up to 64 numbered, server-confirmed continuous transitions
-per connection in `room_transitions` on `/state.json`. While **Map rooms** is
-enabled, the browser suggests an unassigned destination ID when exactly one
-exit leads to an unlabeled room shape. Confirmed and suggested labels both
-count as mapped for inference and for the cartography tally. New suggestions
-store the room IDs and shapes they relied on. Removing or moving one of those
-assignments clears dependent suggestions. Bulk confirmation promotes eligible
-room suggestions in one save. Conflicting room IDs remain pending. The default exits come from the map
-artwork. A complete manual exit list overrides those exits. Warps and
-transitions missed between bridge samples can still produce guesses.
+The server stores visited rooms in `momo4_visited_rooms_{team}_{slot}` as
+a dictionary of room ID strings to true. The client reads this history on
+connect and merges newly observed IDs with the server’s atomic `update`
+operation. It buffers visits while the history is loading and retains
+unacknowledged visits across reconnects to the same slot. The tracker exposes
+the confirmed IDs as `visited_rooms` in `/state.json`. The sidebar calculates
+map completion against the bundled room IDs and check completion against
+the slot's full check list. The same snapshot exposes the slot name, seed
+name, and counts of items in the confirmed receipt history.
 
-The loopback `/room-mapping.json` endpoint saves mapping edits, exit overrides,
-and suggestions to `momodora-map/room-mapping.json` under Archipelago's user
-directory. Saves replace the file atomically and require the current revision.
-Earlier tile-based annotations are read across the complete shape. Conflicting
-room IDs are flagged for review before the shape is included in the confirmed
-export.
+The browser hides unvisited room shapes and their checks by default.
+A shared shop check appears once as soon as one of its rooms is visited,
+and only its visited pins are visible. **Show whole map** reveals all room
+shapes and brings mapped and unmapped checks into scope. **Show Collected**
+and **Show Out of Logic** filter both the list and pins. Movement Exploit
+checks are classified as in logic and retain the trick marker. The cartography editor
+and its save endpoint stay disabled.
 
 The version 2 export includes `rooms` (confirmed ID to pin origin),
 `room_tiles` (confirmed ID to its member coordinates), `exits` (room shape
