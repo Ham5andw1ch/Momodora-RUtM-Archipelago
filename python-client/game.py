@@ -120,10 +120,10 @@ async def reconcile_inventory(game, counts, temporary=None, guard=""):
                 command += f" {guard}"
             changed = await game.request(command)
         except BridgeError as error:
-            yield item, str(error)
+            yield item, None, str(error)
         else:
-            if changed == "True":
-                yield item, None
+            if changed in ("True", "FlagOnly"):
+                yield item, changed, None
 
 
 class MunnySync:
@@ -380,12 +380,17 @@ class GameWatcher:
                     failed = False
                     if revision != self.inventory_revision:
                         return
-                    async for item, error in reconcile_inventory(game, totals, temporary, guard):
+                    async for item, result, error in reconcile_inventory(game, totals, temporary, guard):
                         if revision != self.inventory_revision:
                             return
                         name = self.item_name(item)
                         if error is None:
                             changed = True
+                            if result == "FlagOnly":
+                                if self.audit:
+                                    self.audit(f"trace={trace} reconcile item={item} result=door-flag-repaired")
+                                self.failures.pop(item, None)
+                                continue
                             if item in temporary:
                                 self.report(f"Granted temporary {name} from a queued check.")
                             else:

@@ -6,14 +6,15 @@ from uuid import uuid4
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
 from NetUtils import RawJSONtoTextParser
+from websockets.exceptions import ConnectionClosed
 
 from .game import GAME, GameWatcher, MunnySync, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
 from .Items import get_all_items
 from .toasts import send_toast
-from .tracker import ProgressMap
 
 logger = logging.getLogger("Client")
+LIVE_MAP_ENABLED = True
 
 
 ITEM_NAMES = {item.code: name for name, item in get_all_items().items()}
@@ -86,7 +87,19 @@ class MomodoraContext(CommonContext):
 
     def __init__(self, address, password):
         super().__init__(address, password)
-        self.progress_map = ProgressMap(self)
+        self.progress_map = None
+        if LIVE_MAP_ENABLED:
+            from .tracker import ProgressMap
+
+            self.progress_map = ProgressMap(self)
+        self.position_session = None
+        self.sent_room = -1
+        self.current_room = None
+        self.visit_scope = None
+        self.visits_ready = False
+        self.visited_rooms = set()
+        self.pending_visits = set()
+        self.sent_visits = set()
         self.base_offset = None
         self.history_ready = False
         self.sync_inventory = True
@@ -103,6 +116,9 @@ class MomodoraContext(CommonContext):
         self.last_confirmed_check = None
 
     async def open_map(self):
+        if self.progress_map is None:
+            logger.info("The live map is disabled in this build.")
+            return
         try:
             url = await self.progress_map.start()
         except (ImportError, OSError) as error:
@@ -182,7 +198,10 @@ class MomodoraContext(CommonContext):
 
     async def probe_room_state(self, key, munny):
         if munny.active:
-            await self.send_msgs([{"cmd": "Get", "keys": [key, munny.key]}])
+            keys = [key, munny.key]
+            if self.position_session is not None:
+                keys.append(self.visits_key)
+            await self.send_msgs([{"cmd": "Get", "keys": keys}])
 
     def show_shop_placements(self):
         if self.base_offset is None:
@@ -211,6 +230,54 @@ class MomodoraContext(CommonContext):
     def room_scope(self):
         return (self.server_address, self.server_seed_name, self.team, self.slot)
 
+    @property
+    def position_key(self):
+        return f"momo4_current_room_{self.team}_{self.slot}"
+
+    @property
+    def visits_key(self):
+        return f"momo4_visited_rooms_{self.team}_{self.slot}"
+
+    def observe_visits(self, value):
+        if isinstance(value, dict):
+            self.visited_rooms.update(
+                int(room) for room, visited in value.items()
+                if visited is True and isinstance(room, str) and len(room) <= 10
+                and room.isascii() and room.isdecimal() and int(room) <= 2147483647
+            )
+        self.pending_visits.difference_update(self.visited_rooms)
+        self.sent_visits.difference_update(self.visited_rooms)
+
+    async def publish_room(self, room):
+        session = self.position_session
+        if session is None or self.base_offset is None:
+            return
+        if room is not None and room not in self.visited_rooms:
+            self.pending_visits.add(room)
+
+        packets = []
+        new_visits = self.pending_visits - self.sent_visits if self.visits_ready else set()
+        if new_visits:
+            packets.append({
+                "cmd": "Set", "key": self.visits_key, "default": {}, "want_reply": True,
+                "operations": [{"operation": "update", "value": {str(room): True for room in new_visits}}],
+                "position_session": session,
+            })
+        if room != self.sent_room:
+            packets.append({
+                "cmd": "Set", "key": self.position_key, "default": None, "want_reply": True,
+                "operations": [{"operation": "replace", "value": room}], "position_session": session,
+            })
+        if not packets:
+            return
+        try:
+            await self.send_msgs(packets)
+        except ConnectionClosed:
+            return
+        if self.position_session == session:
+            self.sent_visits.update(new_visits & self.pending_visits)
+            self.sent_room = room
+
     def observe_confirmations(self, locations):
         # AP sends a batch of IDs without individual confirmation timestamps.
         for location in locations:
@@ -222,7 +289,16 @@ class MomodoraContext(CommonContext):
         if self.munny:
             self.munny.receive(cmd, args)
         if cmd == "Connected":
+            self.position_session = uuid4().hex if LIVE_MAP_ENABLED else None
+            self.sent_room = -1
+            self.current_room = None
             scope = self.room_scope()
+            if self.visit_scope != scope:
+                self.pending_visits.clear()
+                self.visit_scope = scope
+            self.visits_ready = False
+            self.visited_rooms.clear()
+            self.sent_visits.clear()
             save_sync = bool(args.get("slot_data", {}).get("save_sync"))
             if self.munny and self.confirmation_scope == scope and self.munny.save_sync == save_sync and save_sync:
                 self.munny.reconnect()
@@ -252,16 +328,28 @@ class MomodoraContext(CommonContext):
                 self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
             asyncio.create_task(self.probe_room_state(self.history_probe, self.munny))
+        elif (cmd == "SetReply" and self.position_session is not None
+              and args.get("position_session") == self.position_session):
+            value = args.get("value")
+            if args.get("key") == self.position_key:
+                self.current_room = value if type(value) is int and value >= 0 else None
+            elif args.get("key") == self.visits_key:
+                self.observe_visits(value)
         elif cmd == "RoomUpdate":
             self.observe_confirmations(args.get("checked_locations", ()))
-        elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
-            # The server sends initial ReceivedItems before replying to Get.
-            # An empty history has no ReceivedItems packet.
-            if not self.items_received:
-                self.history_ready = True
-                if self.inventory_watcher:
-                    self.inventory_watcher.invalidate_sync()
-            self.history_probe = None
+        elif cmd == "Retrieved":
+            keys = args.get("keys", {})
+            if self.position_session is not None and self.visits_key in keys:
+                self.observe_visits(keys[self.visits_key])
+                self.visits_ready = True
+            if self.history_probe in keys:
+                # The server sends initial ReceivedItems before replying to Get.
+                # An empty history has no ReceivedItems packet.
+                if not self.items_received:
+                    self.history_ready = True
+                    if self.inventory_watcher:
+                        self.inventory_watcher.invalidate_sync()
+                self.history_probe = None
         elif cmd == "ReceivedItems":
             if args["items"] and self.inventory_watcher:
                 self.inventory_watcher.invalidate_sync()
@@ -278,6 +366,8 @@ class MomodoraContext(CommonContext):
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
+        self.position_session = None
+        self.current_room = None
         if self.munny:
             self.munny.active = False
         self.gameplay.linked_death = None
@@ -445,9 +535,10 @@ class MomodoraContext(CommonContext):
                 button = MDButton(button_text, style="text", size_hint_y=None, height=dp(32))
                 actions = BoxLayout(size_hint_y=None, height=dp(32))
                 actions.add_widget(button)
-                map_button = MDButton(MDButtonText(text="Open Map"), style="text")
-                map_button.bind(on_release=lambda _button: asyncio.create_task(self.ctx.open_map()))
-                actions.add_widget(map_button)
+                if self.ctx.progress_map is not None:
+                    map_button = MDButton(MDButtonText(text="Open Map"), style="text")
+                    map_button.bind(on_release=lambda _button: asyncio.create_task(self.ctx.open_map()))
+                    actions.add_widget(map_button)
                 panel.add_widget(actions)
                 details = MDLabel(size_hint_y=None, halign="left")
 
@@ -518,7 +609,8 @@ async def main(args):
                 await context.gameplay.restore_shop()
             except (RuntimeError, OSError, asyncio.TimeoutError):
                 logger.warning("Could not restore shop stock. Restart Momodora to restore the native stock.")
-        await context.progress_map.close()
+        if context.progress_map is not None:
+            await context.progress_map.close()
         await context.shutdown()
 
 

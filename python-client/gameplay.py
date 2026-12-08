@@ -113,6 +113,7 @@ class Gameplay:
                 if not self.save_sync:
                     self.previous = None
                 self.shop_dialogue_checks.clear()
+                await self.ctx.publish_room(None)
             interval = 0.1 if self.shop_stock else 0.2
             await asyncio.sleep(interval if self.ctx.slot is not None and self.ctx.base_offset is not None else 1)
 
@@ -184,6 +185,8 @@ class Gameplay:
             await munny.flush_saved_balance()
         async with open_game() as game:
             if await game.request("in-game") != "True":
+                if ctx.room_scope() == scope:
+                    await ctx.publish_room(None)
                 self.previous = None
                 self.discard_unsaved()
                 if munny:
@@ -197,6 +200,8 @@ class Gameplay:
                 return
             sample = Snapshot.parse(await game.request("gameplay save-sync" if munny else "gameplay"))
             prior = self.previous
+            if ctx.room_scope() == scope:
+                await ctx.publish_room(sample.room if sample.room >= 0 else None)
             saved_at_bell = (
                 prior is not None and sample.process == prior.process and sample.health > 0
                 and sample.saves > prior.saves and sample.deaths <= prior.deaths

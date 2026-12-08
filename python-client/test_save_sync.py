@@ -37,7 +37,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             earned_items=lambda: [], send_msgs=AsyncMock(), toast_location=lambda location: None,
             locations_info={100: SimpleNamespace(item=105, player=2), 108: SimpleNamespace(item=104, player=1)},
             items_received=[], slot_concerns_self=lambda player: player == 1,
-            munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
+            publish_room=AsyncMock(), munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
         )
         self.watcher = gameplay.Gameplay(self.ctx, lambda message: None)
         self.game = AsyncMock()
@@ -49,13 +49,20 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
     async def open_bridge(self):
         yield self.game
 
-    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40):
-        payload = f"25|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|0|0|{process}"
+    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40, room=25):
+        payload = f"{room}|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|0|0|{process}"
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
         self.game.request.side_effect = replies.__getitem__
         await self.watcher.poll()
+
+    async def test_tracker_receives_exact_room_and_clears_at_title_screen(self):
+        await self.poll(room=0)
+        await self.poll(room=183)
+        await self.poll(loaded=False)
+        self.assertEqual([call.args for call in self.ctx.publish_room.await_args_list],
+                         [(0,), (183,), (None,)])
 
     async def test_field_and_shop_checks_wait_for_bell_then_retry_until_acknowledged(self):
         await self.poll()

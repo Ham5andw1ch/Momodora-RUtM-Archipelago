@@ -123,3 +123,11 @@ From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh`
 The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` after the version handshake. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
 
 The beta ZIP produced by the root `./build.sh` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld embeds the same host executable. See [Beta setup](../python-client/BETA_SETUP.md).
+
+The `reconcile` command returns `FlagOnly` when it repairs a Garden, Cinder,
+or Monastery Key door flag while the player already has the key. Item restores
+return `True`, and commands that make no change return `False`.
+
+The Choir hand-in marks Soft Tissue spent using the native 1.07 save-state
+entry 152 (offset `0x980`). The bridge skips restoration and trims lingering
+copies from inventory and equipment when this flag is set.

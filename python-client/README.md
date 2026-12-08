@@ -154,28 +154,29 @@ Use `/toast test` to check the overlay without a room, or `/toast off` and
 `/toast on` to control item toasts. The client sends notifications only to
 the game's loopback endpoint at `127.0.0.1:43808`.
 
-## Live progress map
+## Momodora RUtM AP Tracker
 
-Connect the **Archipelago Momodora Client** to your slot and select **Open Map**
-or type `/map`. The client opens a browser tab on loopback. The map uses the
-connected slot's check list, received items, and options without a tracker YAML.
-Use the zoom controls to inspect the map. Select a dot to read the check and its
-logic status, or select a check in the list to move the map to its pin. The
-region and **Show missing only** filters apply to both views. Newly confirmed
-checks flash on the map. Shared shop stock has a pin at each merchant and one
-entry in the check list. Buying it at any merchant marks all of its pins as
-collected.
+Use **Open Map** in the launcher or type `/map`. The left panel shows your
+slot and seed under **Slot:** and **Seed:**, cleared checks out of the slot total under **Checks:**, the percentage of mapped
+rooms visited under **Map Explored:**, and the inventory received from Archipelago. The map starts with rooms
+you’ve visited and checks located in those rooms. **Fit map**, **−**, and **+** float in the
+upper-right corner of the map. The page’s top-right **Settings** menu contains check and area colors, and
+the legend sits below the map. Adjust colors in **Settings** to preview them,
+then choose **Save colors** or **Restore defaults**. Enable **Show Room
+Numbers** to display the current room in the map toolbar and room IDs on
+checks. **Show Collected** and **Show Out of Logic** both start off.
+These filters apply to both the check list and map pins. Movement Exploit
+checks count as in logic and keep their distinct marker. Archipelago records visits
+for your slot while the client is connected. Turn on **Show whole map** to
+reveal every room and check. Existing visits from before this version appear
+as you revisit those rooms.
 
-The full vector map is bundled and works offline. Enable **Inspect pieces**
-to see the grid and known game room IDs. Click a piece to hide it or click
-its dashed outline to show it again. **Restore pieces** brings them all back.
+### Tracker layout preview
 
-The map marks remaining checks in or out of logic after slot inventory syncs. The movement-exploit marker currently covers the
-Bakman Patch Garden Key skip. With Hard Mode enabled, a check can be both in
-logic and dependent on that movement exploit. The tracker follows the slot's
-inventory even when the game is closed.
+To preview the tracker with sample checks and a sample player position, run
+`python3 python-client/tracker_web/preview.py` from the repository root.
+Open `http://127.0.0.1:38283/` and refresh after editing HTML, CSS, or
+JavaScript. Palette changes during the preview stay in memory until it stops.
 
-Expand **Check colors** to preview and save your own palette, or use
-**Restore defaults** to reset it. The default gray, green, red, blue, and gold
-markers each have a distinct shape, and the check list displays the status
-in text. Saved colors carry over when you reopen the map.
+Door flag repairs for keys you already hold happen silently. Restored item
+notifications still appear when the client adds a missing key.

@@ -13,6 +13,7 @@ from Utils import user_path
 
 from . import Momo4World
 from .Items import BASE_OFFSET
+from .game import FINAL_BOSS_CLEAR
 from .Locations import locations_by_region
 from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
 
@@ -24,6 +25,8 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/map.css": ("map.css", "text/css"),
     "/map.js": ("map.js", "text/javascript"),
+    "/map-topology.js": ("map-topology.js", "text/javascript"),
+    "/area-colors.json": ("area-colors.json", "application/json"),
     "/rooms.json": ("rooms.json", "application/json"),
     "/map-pieces.json": ("map-pieces.json", "application/json"),
 }
@@ -104,7 +107,7 @@ class ProgressMap:
 
         async with self.start_lock:
             if self.runner is None:
-                app = web.Application(client_max_size=4096)
+                app = web.Application(client_max_size=128 * 1024)
                 app.router.add_put("/palette.json", self.set_palette)
                 app.router.add_get("/{path:.*}", self.respond)
                 runner = web.AppRunner(app, access_log=None)
@@ -143,7 +146,7 @@ class ProgressMap:
             collected = code in ctx.checked_locations
             logic = None
             if ctx.history_ready and location is not None and not collected:
-                logic = "in" if code in in_logic else "out"
+                logic = "in" if code in in_logic or code in tricks else "out"
             checks.append({
                 "id": code,
                 "source": code - BASE_OFFSET if location else None,
@@ -153,9 +156,19 @@ class ProgressMap:
                 "logic": logic,
                 "trick": GARDEN_SKIP if code in tricks and not collected else None,
             })
+        inventory = Counter(
+            self.graph.item_names[entry.item] for entry in ctx.items_received
+            if entry.item in self.graph.item_names and entry.item != BASE_OFFSET + FINAL_BOSS_CLEAR
+        ) if ctx.history_ready else None
         return {
             "status": "connected" if ctx.history_ready else "syncing",
             "session": str(hash(ctx.room_scope())),
+            "slot_name": ctx.auth or ctx.player_names.get(ctx.slot) or str(ctx.slot),
+            "seed_name": ctx.server_seed_name,
+            "inventory": [{"name": name, "quantity": inventory[name]}
+                          for name in sorted(inventory, key=str.casefold)] if inventory is not None else None,
+            "current_room": ctx.current_room,
+            "visited_rooms": sorted(ctx.visited_rooms),
             "regions": self.graph.regions,
             "checks": checks,
         }
@@ -172,7 +185,9 @@ class ProgressMap:
 
     @staticmethod
     def valid_palette(colors):
-        return (isinstance(colors, dict) and colors.keys() <= PALETTE_KEYS
+        areas = json.loads(pkgutil.get_data(__package__, "tracker_web/area-colors.json"))
+        keys = PALETTE_KEYS | {f"area:{area}" for area in areas}
+        return (isinstance(colors, dict) and colors.keys() <= keys
                 and all(isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)
                         for color in colors.values()))
 
@@ -190,16 +205,85 @@ class ProgressMap:
             raise web.HTTPBadRequest(text="Invalid palette JSON.")
         if not self.valid_palette(colors):
             raise web.HTTPBadRequest(text="Invalid check colors.")
-        path = self.palette_path()
+        self.write_json(self.palette_path(), colors)
+        return web.json_response(colors, headers={"Cache-Control": "no-store"})
+
+    @staticmethod
+    def write_json(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
             temporary = Path(file.name)
         try:
-            temporary.write_text(json.dumps(colors), encoding="utf-8")
+            temporary.write_text(json.dumps(data), encoding="utf-8")
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
-        return web.json_response(colors, headers={"Cache-Control": "no-store"})
+
+    @staticmethod
+    def mapping_path():
+        return Path(user_path("momodora-map", "room-mapping.json"))
+
+    @staticmethod
+    def read_mapping():
+        try:
+            return json.loads(ProgressMap.mapping_path().read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"version": 1, "revision": 0, "tiles": {}}
+
+    @staticmethod
+    def valid_mapping(data):
+        if (not isinstance(data, dict) or data.keys() != {"version", "revision", "tiles"}
+                or data["version"] != 1 or type(data["revision"]) is not int
+                or not isinstance(data["tiles"], dict)):
+            return False
+        layout = json.loads(pkgutil.get_data(__package__, "tracker_web/map-pieces.json"))
+        tiles = {f"{left},{top}" for left, top, _ in layout["pieces"]}
+
+        def room_id(value):
+            return type(value) is int and 0 <= value <= 2147483647
+
+        for tile, entry in data["tiles"].items():
+            if (tile not in tiles or not isinstance(entry, dict)
+                    or not entry.keys() <= {"room", "exits", "suggestion"}):
+                return False
+            if "room" in entry and not room_id(entry["room"]):
+                return False
+            if "exits" in entry and (not isinstance(entry["exits"], list)
+                    or any(not isinstance(exit_tile, str) or exit_tile == tile or exit_tile not in tiles
+                           for exit_tile in entry["exits"])):
+                return False
+            if "suggestion" in entry:
+                suggestion = entry["suggestion"]
+                if (not isinstance(suggestion, dict) or not {"from", "room"} <= suggestion.keys()
+                        or not suggestion.keys() <= {"from", "room", "requires"}
+                        or not room_id(suggestion["from"]) or not room_id(suggestion["room"])):
+                    return False
+                if "requires" in suggestion:
+                    requires = suggestion["requires"]
+                    if (not isinstance(requires, dict)
+                            or any(key not in tiles or not room_id(value) for key, value in requires.items())):
+                        return False
+        return True
+
+    async def set_room_mapping(self, request):
+        from aiohttp import web
+
+        self.check_host(request)
+        if request.headers.get("Origin") != self.url:
+            raise web.HTTPForbidden()
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            data = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Invalid room mapping JSON.")
+        if not self.valid_mapping(data):
+            raise web.HTTPBadRequest(text="Invalid room mapping.")
+        if data["revision"] != self.read_mapping()["revision"]:
+            raise web.HTTPConflict(text="Mapping changed in another tab.")
+        data["revision"] += 1
+        self.write_json(self.mapping_path(), data)
+        return web.json_response({"revision": data["revision"]}, headers={"Cache-Control": "no-store"})
 
     async def respond(self, request):
         from aiohttp import web

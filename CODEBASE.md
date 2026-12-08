@@ -39,6 +39,8 @@ flowchart LR
 
 The optional startup proxy launches the bridge beside the game. It is an alternative to starting `Momodora.MemoryHost.exe` manually; it does not change the Python-side protocol.
 
+The live tracker reports position and stores visited rooms in Archipelago by team and slot. The browser defaults to explored rooms and their checks. The standalone preview serves the same view with sample data.
+
 ## Area guides
 
 | Area | Start with | Use it for |
@@ -54,6 +56,7 @@ The optional startup proxy launches the bridge beside the game. It is an alterna
 - Shop placement names and item flags flow from Archipelago scouts through [gameplay.py](python-client/gameplay.py) to the bridge's `shop-set` request. The shop title uses a one-letter classification and the second-page purchase prompt spells it out. While the dialogue is open, `shop-label` repairs text and `shop-hold` supplies temporary sold-out placeholders. The client clears those placeholders on dialogue close.
 - The gameplay snapshot carries player form so the Archipelago client can send the first transformation message.
 - The overlay receives bounded loopback UDP messages on port `43808` with optional RGB spans; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
+- Door flag repairs for keys already in inventory are audited without showing an item restore toast.
 - The overlay displays a startup toast using the mod version in [VERSION](VERSION). The APWorld build uses the same version in its metadata. The Launcher client sends a separate toast after the bridge confirms game attachment.
 - [build.sh](build.sh) invokes [build_apworld.py](python-client/build_apworld.py) to combine the upstream world rules with this client and the compiled bridge executable and bundles the result with the native startup proxy and toast overlay. The upstream checkout is the authoritative source for the world rules.
 - The memory bridge keeps item IDs and remaining uses aligned when editing inventory. It also repairs equipped uses for unlimited-use deliveries using the 1.07 item data.
