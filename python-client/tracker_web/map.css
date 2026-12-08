@@ -93,3 +93,18 @@ p { margin: .5rem 0; color: #d0bdd1; }
 @keyframes highlight { from { box-shadow: 0 0 0 .16rem white; } to { box-shadow: none; } }
 @media (max-width: 60rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .recent { animation: none; outline: 2px solid white; } }
+
+.map-controls { flex-wrap: wrap; }
+#room-mapping { padding: .25rem .65rem .65rem; }
+#mapping-editor { margin-top: .55rem; }
+#mapping-editor input { width: 7rem; }
+#room-mapping button, #mapping-editor input { margin: .15rem .15rem .15rem 0; }
+.mapping .mapping-selected .piece-boundary { stroke: #fff; stroke-width: 2.5; }
+.mapping .mapping-exit .piece-boundary { stroke: #63b5ff; stroke-width: 2; }
+.mapping .mapping-suggestion .piece-label { fill: #ffdb6f; }
+.mapping .mapping-current .piece-boundary { stroke: #70ffb2; stroke-width: 3; }
+.area-key { margin: 0 .65rem .65rem; }
+.legend .area-swatch::before {
+  content: ""; display: inline-block; width: .65rem; height: .65rem;
+  background: var(--area-color); border: 1px solid #c6b8d0; margin-right: .35rem;
+}

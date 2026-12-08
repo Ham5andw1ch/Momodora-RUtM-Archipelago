@@ -166,7 +166,14 @@ the game's loopback endpoint at `127.0.0.1:43808`.
 Connect the **Archipelago Momodora Client** to your slot and select **Open Map**
 or type `/map`. The client opens a browser tab on loopback. The map uses the
 connected slot's check list, received items, and options without a tracker YAML.
-Use the zoom controls to inspect the map. Select a dot to read the check and its
+The header shows the exact in-game room number, including rooms that have no
+map coordinates yet. Archipelago confirms each position change and the browser
+refreshes once a second. The room number is unavailable at the title screen
+or when the bridge cannot report a position.
+
+Use the zoom controls to inspect the map. **Follow player** centers the map
+on your current room and follows you into subsequent mapped rooms. From
+**Fit map**, it zooms in before centering. Select a dot to read the check and its
 logic status, or select a check in the list to move the map to its pin. The
 region and **Show missing only** filters apply to both views. Newly confirmed
 checks flash on the map. Shared shop stock has a pin at each merchant and one
@@ -186,3 +193,28 @@ Expand **Check colors** to preview and save your own palette, or use
 **Restore defaults** to reset it. The default gray, green, red, blue, and gold
 markers each have a distinct shape, and the check list displays the status
 in text. Saved colors carry over when you reopen the map.
+
+### Map room numbers during testing
+
+The map shows each area in its own color. Expand **Map area colors** for the
+legend, or inspect a tile to see its area.
+
+1. Turn on **Map rooms** and click any tile in a room. Enter its room number
+   or choose **Assign current room**. The assignment applies to the entire
+   shape joined by wide openings.
+2. Leave **Map rooms** on as you travel. Narrow openings provide the default
+   exits. If exactly one visible exit leads to an unlabeled room and the new
+   live ID is unassigned, the destination gets a yellow room number with a
+   question mark. Click it to confirm or dismiss the suggestion. Suggestions
+   can support further deductions. Use **Confirm all suggestions** to accept
+   all pending suggestions that have no room ID conflicts. The marked and unmarked tally counts room
+   shapes once each and shows how many marked rooms are still suggestions.
+3. Use **Edit exits** for exceptions. Select the complete list of direct
+   destinations and save it, or choose **Use shape exits** to restore the
+   defaults.
+4. Choose **Export mapping JSON** to download room IDs, all their tile
+   coordinates, exit lists, and pending reviews. Edits persist across tracker
+   restarts.
+
+Door flag repairs for keys you already hold happen silently. Restored item
+notifications still appear when the client adds a missing key.

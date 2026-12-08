@@ -262,7 +262,7 @@ internal static class MemoryHost
 
         if ((fields.Length == 3 || fields.Length == 4) && fields[0] == "reconcile" &&
             int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
-            return game.ReconcileItem(itemId, quantity, audit, fields.Length == 4 ? fields[3] : null).ToString();
+            return game.ReconcileItem(itemId, quantity, audit, fields.Length == 4 ? fields[3] : null);
 
         if (fields.Length == 3 && fields[0] == "replace-bellflower" &&
             double.TryParse(fields[1], out var beforeRuntime) && double.TryParse(fields[2], out var beforeSaved))

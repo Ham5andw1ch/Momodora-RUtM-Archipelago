@@ -833,7 +833,7 @@ namespace Momodora.Memory
             }
         }
 
-        public bool ReconcileItem(int id, int quantity, Action<string> audit = null, string guard = null)
+        public string ReconcileItem(int id, int quantity, Action<string> audit = null, string guard = null)
         {
             if (!writable)
                 throw new InvalidOperationException("Start the memory bridge with --write to reconcile inventory.");
@@ -848,7 +848,7 @@ namespace Momodora.Memory
 
             var state = SaveState();
             if (!MatchesInventoryGuard(state, guard) || (id == HazelBadge && HazelBadgeSpent(state)))
-                return false;
+                return "False";
 
             var header = Follow(0x23782DC, 0x1ac);
             var start = ReadPointer(header + 0xC);
@@ -864,6 +864,7 @@ namespace Momodora.Memory
             int upgradeIndex = id == FreshSpringLeaf && addEntry ? Array.IndexOf(inventory, (double)MapleLeaf) : -1;
 
             var grid = Follow(0x23782F4, 0x14, 0x0);
+            bool repairedDoorFlag = false;
             var initialUses = ItemMaxUses(grid, id);
             bool unlimited = initialUses == UnlimitedUses;
 
@@ -906,14 +907,17 @@ namespace Momodora.Memory
             else if (id == 37 && (room == 145 || room == 84))
             {
                 QueueDouble(changes, Sources107.Address(this, 4), 1);
+                repairedDoorFlag = changes.Count != 0;
             }
             else if (id == 49 && room == 183)
             {
                 QueueDouble(changes, Sources107.Address(this, 5), 1);
+                repairedDoorFlag = changes.Count != 0;
             }
             else if (id == 27 && room == 99)
             {
                 QueueDouble(changes, Sources107.Address(this, 6), 1);
+                repairedDoorFlag = changes.Count != 0;
             }
             else if (id >= 50 && id <= 53)
             {
@@ -948,7 +952,7 @@ namespace Momodora.Memory
                     changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count), BitConverter.GetBytes(count + 1)));
             }
             if (changes.Count == 0)
-                return false;
+                return "False";
 
             audit?.Invoke($"prepared item={id} quantity={quantity} room={room} " +
                 $"state=0x{state:X} inventory=0x{start:X} " +
@@ -966,7 +970,7 @@ namespace Momodora.Memory
 
             ApplyChanges(changes, id, audit);
             audit?.Invoke($"wrote item={id} quantity={quantity} inventory_count={count + (appendEntry ? 1 : 0)}");
-            return true;
+            return repairedDoorFlag && !addEntry ? "FlagOnly" : "True";
         }
 
         private static byte[] InventoryEntry(int id)

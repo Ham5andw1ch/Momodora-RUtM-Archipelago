@@ -171,6 +171,15 @@ on an ephemeral loopback port. The browser polls once per second. The server
 starts on demand from the client and closes on client shutdown. The map
 requires the exact loopback host and sends no room credentials to the browser.
 
+The gameplay watcher publishes the raw numeric room ID to Archipelago Data
+Storage as `momo4_current_room_{team}_{slot}`. It replaces the value on room
+changes and sends JSON null at the title screen or when the bridge becomes
+unavailable. The client puts the value from its current connection’s
+`SetReply` into `/state.json` as `current_room`. Reconnecting starts with an
+unknown position until a fresh sample is confirmed. Other clients can read
+or subscribe to the key. If the publisher disconnects, the server can retain
+the last reported value.
+
 The server's location list controls which checks appear. The tracker infers
 the optional bug and vitality categories from those IDs, reads goal and Hard
 Mode from slot data, and rebuilds the APWorld's region graph and rules. It
@@ -186,6 +195,8 @@ shared shop stock. Linked pins use the same location ID for selection,
 collection status, and progress counts. The room table gives each room's piece
 origin on the 4960 × 2480 map. The browser centers each check cluster on its
 assigned piece, or places it above the gold save-bell square when one is present.
+The Karst City Bellflower pin (source 2) uses live room 64 at `(2736, 1128)`.
+The bridge accepts both room 64 and room 70 for pickup flag attribution.
 The Dull Pearl shop in room 160 shares its map piece with a save bell.
 On the tracker, Whiteleaf Memorial Park Ivory Bug 2 is in room
 156 and Ivory Bug 3 is in room 155. In Royal Pinacotheca, the first and third
@@ -210,3 +221,50 @@ The palette uses shared CSS variables for map pins, legend swatches, and the
 check list. The loopback client validates and saves color overrides to
 `momodora-map/palette.json` in the Archipelago user data folder. The settings
 survive the tracker opening on a new port.
+
+### Room shapes, areas, and temporary mapping tools
+
+[map-topology.js](tracker_web/map-topology.js) reads the artwork at its
+native 8 × 8 sample grid per tile. Matching wide openings join tiles into
+room shapes. Matching narrow openings between gray doorposts connect two
+rooms, and closed or mismatched edges are treated as walls. Each room keeps
+its existing check-pin anchor from `rooms.json`. **Follow player** scrolls to
+the center of the whole room shape when enabled and when the live mapped
+position changes. It uses bundled or locally annotated room IDs and
+resumes when a mapped room becomes available.
+
+The artwork’s interior palette identifies the areas. Sacred Ordalia Grove
+and Frore Ciele share a source fill, so the tracker distinguishes them by
+door distance from known room IDs within the shared color. The room shape
+gets a single area fill while walls, doorposts, and save bells retain their
+original colors.
+
+The gameplay watcher marks room changes continuous when consecutive loaded
+samples share a process and death count, stay alive, and show no save rollback.
+The client keeps up to 64 numbered, server-confirmed continuous transitions
+per connection in `room_transitions` on `/state.json`. While **Map rooms** is
+enabled, the browser suggests an unassigned destination ID when exactly one
+exit leads to an unlabeled room shape. Confirmed and suggested labels both
+count as mapped for inference and for the cartography tally. New suggestions
+store the room IDs and shapes they relied on. Removing or moving one of those
+assignments clears dependent suggestions. Bulk confirmation promotes eligible
+room suggestions in one save. Conflicting room IDs remain pending. The default exits come from the map
+artwork. A complete manual exit list overrides those exits. Warps and
+transitions missed between bridge samples can still produce guesses.
+
+The loopback `/room-mapping.json` endpoint saves mapping edits, exit overrides,
+and suggestions to `momodora-map/room-mapping.json` under Archipelago's user
+directory. Saves replace the file atomically and require the current revision.
+Earlier tile-based annotations are read across the complete shape. Conflicting
+room IDs are flagged for review before the shape is included in the confirmed
+export.
+
+The version 2 export includes `rooms` (confirmed ID to pin origin),
+`room_tiles` (confirmed ID to its member coordinates), `exits` (room shape
+origins to destination origins), `suggestions`, and `conflicts`. The first
+coordinate in each `room_tiles` entry is the room shape origin used by
+`exits`. To update the bundled pin table, apply the export's `rooms` field
+to `tracker_web/rooms.json` and retain its `sources` field.
+
+A `FlagOnly` reconciliation response records a door flag repair in the audit
+log while suppressing item restore messages and toasts.

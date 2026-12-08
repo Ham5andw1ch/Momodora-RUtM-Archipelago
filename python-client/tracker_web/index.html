@@ -5,13 +5,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Momodora Progress Map</title>
 <link rel="stylesheet" href="/map.css">
+<script defer src="/map-topology.js"></script>
+<script defer src="/room-mapping.js"></script>
 <script defer src="/map.js"></script>
 </head>
 <body>
 <main>
   <header>
     <div><h1>Momodora Progress Map</h1><p id="connection" role="status">Connecting to the Momodora client…</p></div>
-    <div id="progress" aria-live="polite"></div>
+    <div>
+      <div id="current-room" role="status" hidden></div>
+      <div id="progress" aria-live="polite"></div>
+    </div>
   </header>
   <div class="legend" aria-label="Map legend">
     <span class="collected">Collected</span><span class="in">In logic</span>
@@ -36,11 +41,36 @@
     <section class="map-panel" aria-label="Room map">
       <div class="map-controls">
         <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+        <label><input id="follow-player" type="checkbox"> Follow player</label>
         <button id="fit" type="button">Fit map</button>
         <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
         <label><input id="inspect-pieces" type="checkbox"> Inspect pieces</label>
+        <label><input id="map-rooms" type="checkbox" disabled> Map rooms</label>
         <button id="restore-pieces" type="button" disabled>Restore pieces</button>
       </div>
+      <section id="room-mapping" aria-label="Room mapping" hidden>
+        <p>Select any tile in a room to assign its number. A question mark marks a suggested room.</p>
+        <p id="mapping-tally" aria-live="polite"></p>
+        <button type="button" id="mapping-accept-all" disabled>Confirm all suggestions</button>
+        <button type="button" id="mapping-export">Export mapping JSON</button>
+        <button type="button" id="mapping-retry" hidden>Retry save</button>
+        <span id="mapping-status" role="status"></span>
+        <form id="mapping-editor" hidden>
+          <strong id="mapping-tile"></strong>
+          <label>Room number <input id="mapping-room" type="number" min="0" max="2147483647" step="1"></label>
+          <button id="mapping-assign" type="submit">Assign room</button>
+          <button type="button" id="mapping-clear" hidden>Reset assignment</button>
+          <button type="button" id="mapping-use-live">Assign current room</button>
+          <button type="button" id="mapping-accept" hidden></button>
+          <button type="button" id="mapping-dismiss" hidden>Dismiss suggestion</button>
+          <button type="button" id="mapping-exits">Edit exits</button>
+          <button type="button" id="mapping-reset-exits" hidden>Use shape exits</button>
+          <button type="button" id="mapping-save-exits" hidden></button>
+          <button type="button" id="mapping-cancel-exits" hidden>Cancel exit editing</button>
+          <p id="mapping-exit-help" hidden>Select every destination tile you can reach directly from this room, then save the complete list.</p>
+        </form>
+      </section>
+      <details class="area-key"><summary>Map area colors</summary><div id="area-legend" class="legend"></div></details>
       <p id="map-error" role="status" hidden></p>
       <div class="map-scroll" tabindex="0" aria-label="Scrollable room map">
         <div id="map">

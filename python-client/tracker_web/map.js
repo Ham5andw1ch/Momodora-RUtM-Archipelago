@@ -1,7 +1,9 @@
 const map = document.querySelector("#map");
 const mapPieces = document.querySelector("#map-pieces");
+const roomMapping = new RoomMapping(mapPieces);
 const inspectPieces = document.querySelector("#inspect-pieces");
 const restorePieces = document.querySelector("#restore-pieces");
+const followPlayer = document.querySelector("#follow-player");
 const viewport = document.querySelector(".map-scroll");
 const markers = document.querySelector("#markers");
 const list = document.querySelector("#checks");
@@ -24,6 +26,7 @@ let snapshot;
 let lastSnapshot;
 let selected;
 let zoom = 1;
+let followedGroup;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -41,30 +44,42 @@ function svgElement(tag, attributes) {
 function renderPieces({colors, pieces}) {
   const bellColorIndex = colors.indexOf(bellColor);
   bellTops.clear();
-  const knownRooms = new Map(Object.entries(roomPieces).map(([room, origin]) => [origin.join(","), room]));
+  const topology = mapTopology({colors, pieces}, roomPieces);
+  roomMapping.topology = topology;
+  const areaLegend = document.querySelector("#area-legend");
+  for (const [area, color] of areaFills) {
+    const label = element("span", area, "area-swatch");
+    label.style.setProperty("--area-color", color);
+    areaLegend.append(label);
+  }
   const fragment = document.createDocumentFragment();
   for (const [left, top, rectangles] of pieces) {
-    const room = knownRooms.get(`${left},${top}`);
+    const key = `${left},${top}`;
+    const {group} = topology.tiles.get(key);
+    const room = group.room;
     const piece = svgElement("g", {class: "piece", transform: `translate(${left} ${top})`});
     const bell = rectangles.find(([color]) => color === bellColorIndex);
-    if (bell && room !== undefined) bellTops.set(room, top + bell[2]);
+    if (bell && group.anchor === key) bellTops.set(String(room), top + bell[2]);
     const label = room === undefined ? `Map piece at ${left}, ${top}` : `Room ${room}`;
-    const description = bell ? `${label}, save bell` : label;
+    const description = [label, group.area, bell && "save bell"].filter(Boolean).join(", ");
     piece.dataset.description = description;
+    piece.dataset.tile = `${left},${top}`;
+    if (room !== undefined) piece.dataset.room = room;
+    if (group.area) piece.dataset.area = group.area;
     const art = svgElement("g", {class: "piece-art"});
     for (const [color, x, y, width, height] of rectangles) {
-      art.append(svgElement("rect", {x, y, width, height, fill: colors[color]}));
+      const source = colors[color];
+      const fill = sourceAreas.has(source) ? areaFills.get(group.area) ?? source : source;
+      art.append(svgElement("rect", {x, y, width, height, fill}));
     }
     const boundary = svgElement("rect", {class: "piece-boundary", width: pieceSize, height: pieceSize});
     const title = svgElement("title", {});
     title.textContent = description;
     boundary.append(title);
     piece.append(art, boundary);
-    if (room !== undefined) {
-      const label = svgElement("text", {class: "piece-label", x: pieceSize / 2, y: 22});
-      label.textContent = room;
-      piece.append(label);
-    }
+    const roomLabel = svgElement("text", {class: "piece-label", x: pieceSize / 2, y: 22});
+    roomLabel.textContent = room ?? "";
+    piece.append(roomLabel);
     fragment.append(piece);
   }
   mapPieces.replaceChildren(fragment);
@@ -95,6 +110,28 @@ function setZoom(value, center = true) {
     viewport.scrollTop = y * map.offsetHeight - viewport.clientHeight / 2;
   }
 }
+
+function playerGroup() {
+  const room = snapshot?.current_room;
+  if (!Number.isInteger(room) || !roomMapping.topology) return;
+  return roomMapping.groupForRoom(room)
+    ?? [...roomMapping.topology.groups.values()].find(group => roomMapping.markedRoom(group) === room);
+}
+
+function updateFollowPlayer() {
+  const group = followPlayer.checked ? playerGroup() : undefined;
+  if (group === followedGroup) return;
+  followedGroup = group;
+  if (!group) return;
+  const tiles = group.tiles.map(key => roomMapping.topology.tiles.get(key));
+  const x = (Math.min(...tiles.map(tile => tile.left)) + Math.max(...tiles.map(tile => tile.left)) + pieceSize) / 2;
+  const y = (Math.min(...tiles.map(tile => tile.top)) + Math.max(...tiles.map(tile => tile.top)) + pieceSize) / 2;
+  if (zoom === 1) setZoom(2.25, false);
+  viewport.scrollLeft = x / mapWidth * map.offsetWidth - viewport.clientWidth / 2;
+  viewport.scrollTop = y / mapHeight * map.offsetHeight - viewport.clientHeight / 2;
+}
+
+followPlayer.addEventListener("change", updateFollowPlayer);
 
 function selectCheck(check, fromMap) {
   selected = check.id;
@@ -193,7 +230,10 @@ function renderChecks() {
 }
 
 function render() {
-  const {checks, status} = snapshot;
+  const {checks, status, current_room: room} = snapshot;
+  const currentRoom = document.querySelector("#current-room");
+  currentRoom.hidden = status === "disconnected";
+  currentRoom.textContent = Number.isInteger(room) ? `Current room: ${room}` : "Current room unavailable";
   document.querySelector("#filters").hidden = status === "disconnected";
   if (status === "disconnected") {
     connection.textContent = "Connect the Momodora client to an Archipelago slot.";
@@ -227,38 +267,49 @@ async function refresh() {
     }
     const fingerprint = JSON.stringify(next);
     snapshot = next;
+    roomMapping.observe(next);
+    updateFollowPlayer();
     if (fingerprint !== lastSnapshot || expired) render();
     lastSnapshot = fingerprint;
   } catch {
     connection.textContent = "Map updates unavailable. Retrying…";
+    followedGroup = undefined;
+    document.querySelector("#current-room").hidden = true;
     lastSnapshot = undefined;
   } finally {
     setTimeout(refresh, 1000);
   }
 }
 
-inspectPieces.addEventListener("change", () => {
-  const inspecting = inspectPieces.checked;
+function updatePieceControls() {
+  const inspecting = inspectPieces.checked || roomMapping.enabled.checked;
   mapPieces.classList.toggle("inspecting", inspecting);
   for (const piece of mapPieces.children) {
     if (inspecting) {
       piece.setAttribute("tabindex", "0");
       piece.setAttribute("role", "button");
       piece.setAttribute("aria-label", piece.dataset.description);
-      piece.setAttribute("aria-pressed", String(!piece.classList.contains("is-hidden")));
+      if (!roomMapping.enabled.checked) piece.setAttribute("aria-pressed", String(!piece.classList.contains("is-hidden")));
+      else piece.removeAttribute("aria-pressed");
     } else {
       for (const name of ["tabindex", "role", "aria-label", "aria-pressed"]) piece.removeAttribute(name);
     }
   }
-});
+}
+inspectPieces.addEventListener("change", updatePieceControls);
+roomMapping.enabled.addEventListener("change", updatePieceControls);
+function activatePiece(piece) {
+  if (roomMapping.enabled.checked) roomMapping.select(piece);
+  else if (inspectPieces.checked) togglePiece(piece);
+}
 mapPieces.addEventListener("click", event => {
   const piece = event.target.closest(".piece");
-  if (inspectPieces.checked && piece) togglePiece(piece);
+  if (piece) activatePiece(piece);
 });
 mapPieces.addEventListener("keydown", event => {
-  if (inspectPieces.checked && ["Enter", " "].includes(event.key) && event.target.matches(".piece")) {
+  if ((inspectPieces.checked || roomMapping.enabled.checked) && ["Enter", " "].includes(event.key) && event.target.matches(".piece")) {
     event.preventDefault();
-    togglePiece(event.target);
+    activatePiece(event.target);
   }
 });
 restorePieces.addEventListener("click", () => {
@@ -284,6 +335,7 @@ Promise.all([loadMapData("/rooms.json"), loadMapData("/map-pieces.json")])
     sourceRooms = sources;
     renderPieces(pieces);
     inspectPieces.disabled = false;
+    roomMapping.load().then(updateFollowPlayer);
     renderChecks();
   })
   .catch(() => { mapError.hidden = false; mapError.textContent = "Map layout unavailable."; });

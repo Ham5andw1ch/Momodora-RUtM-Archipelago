@@ -39,7 +39,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             locations_info={100: SimpleNamespace(item=105, player=2, flags=1), 108: SimpleNamespace(item=104, player=1)},
             item_names=SimpleNamespace(lookup_in_slot=lambda *_: "Astral Charm"), player_names={2: "TestHarness"},
             items_received=[], slot_concerns_self=lambda player: player == 1,
-            munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
+            publish_room=AsyncMock(), munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
         )
         self.watcher = gameplay.Gameplay(self.ctx, lambda message: None)
         self.game = AsyncMock()
@@ -60,6 +60,14 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             "True" if request.startswith("pickup-labels ") else replies[request]
         )
         await self.watcher.poll()
+
+    async def test_tracker_receives_exact_room_and_clears_at_title_screen(self):
+        await self.poll(room=0)
+        await self.poll(room=183)
+        await self.poll(loaded=False)
+        self.assertEqual([call.args for call in self.ctx.publish_room.await_args_list],
+                         [(0,), (183,), (None,)])
+        self.assertEqual(self.ctx.publish_room.await_args_list[1].kwargs, {"continuous": True})
 
     async def test_native_pickup_text_preloads_and_clears_when_sync_pauses(self):
         await self.poll()

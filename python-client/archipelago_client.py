@@ -2,10 +2,12 @@
 import asyncio
 import logging
 import webbrowser
+from collections import deque
 from uuid import uuid4
 
 from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
 from NetUtils import RawJSONtoTextParser
+from websockets.exceptions import ConnectionClosed
 
 from .game import GAME, GameWatcher, MunnySync, game_status, inventory_log, managed_item_ids, open_game
 from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
@@ -87,6 +89,11 @@ class MomodoraContext(CommonContext):
     def __init__(self, address, password):
         super().__init__(address, password)
         self.progress_map = ProgressMap(self)
+        self.position_session = None
+        self.sent_room = -1
+        self.current_room = None
+        self.room_transitions = deque(maxlen=64)
+        self.transition_number = 0
         self.base_offset = None
         self.history_ready = False
         self.sync_inventory = True
@@ -211,6 +218,25 @@ class MomodoraContext(CommonContext):
     def room_scope(self):
         return (self.server_address, self.server_seed_name, self.team, self.slot)
 
+    @property
+    def position_key(self):
+        return f"momo4_current_room_{self.team}_{self.slot}"
+
+    async def publish_room(self, room, *, continuous=False):
+        session = self.position_session
+        if session is None or self.base_offset is None or room == self.sent_room:
+            return
+        try:
+            await self.send_msgs([{
+                "cmd": "Set", "key": self.position_key, "default": None, "want_reply": True,
+                "operations": [{"operation": "replace", "value": room}], "position_session": session,
+                "position_continuous": continuous,
+            }])
+        except ConnectionClosed:
+            return
+        if self.position_session == session:
+            self.sent_room = room
+
     def observe_confirmations(self, locations):
         # AP sends a batch of IDs without individual confirmation timestamps.
         for location in locations:
@@ -222,6 +248,11 @@ class MomodoraContext(CommonContext):
         if self.munny:
             self.munny.receive(cmd, args)
         if cmd == "Connected":
+            self.position_session = uuid4().hex
+            self.sent_room = -1
+            self.current_room = None
+            self.room_transitions.clear()
+            self.transition_number = 0
             scope = self.room_scope()
             save_sync = bool(args.get("slot_data", {}).get("save_sync"))
             if self.munny and self.confirmation_scope == scope and self.munny.save_sync == save_sync and save_sync:
@@ -252,6 +283,16 @@ class MomodoraContext(CommonContext):
                 self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
             asyncio.create_task(self.probe_room_state(self.history_probe, self.munny))
+        elif (cmd == "SetReply" and self.position_session is not None
+              and args.get("position_session") == self.position_session
+              and args.get("key") == self.position_key):
+            value = args.get("value")
+            previous = self.current_room
+            self.current_room = value if type(value) is int and value >= 0 else None
+            if (args.get("position_continuous") and previous is not None
+                    and self.current_room is not None and previous != self.current_room):
+                self.transition_number += 1
+                self.room_transitions.append((self.transition_number, previous, self.current_room))
         elif cmd == "RoomUpdate":
             self.observe_confirmations(args.get("checked_locations", ()))
         elif cmd == "Retrieved" and self.history_probe in args.get("keys", {}):
@@ -278,6 +319,8 @@ class MomodoraContext(CommonContext):
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
+        self.position_session = None
+        self.current_room = None
         if self.munny:
             self.munny.active = False
         self.gameplay.linked_death = None

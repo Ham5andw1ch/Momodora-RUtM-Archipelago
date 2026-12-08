@@ -43,6 +43,7 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         pid = 103
         writable = False
         loaded = True
+        repair_door = False
 
         async def serve(reader, writer):
             greeting = f"ok\t{game.BRIDGE_GREETING}\n".encode("ascii")
@@ -87,6 +88,8 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                         item, quantity = int(item), int(quantity)
                         requests.append((item, quantity))
                         result = str(item not in equipped and inventory.get(item) != quantity)
+                        if repair_door and item == 27 and result == "False":
+                            result = "FlagOnly"
                         if item not in equipped:
                             inventory[item] = quantity
                     writer.write(f"ok\t{result}\n".encode())
@@ -124,6 +127,12 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
                 await watcher.poll()
                 self.assertEqual(len(messages), count)
                 self.assertEqual(watcher.inventory_state, "In sync")
+                repair_door = True
+                await watcher.poll()
+                repair_door = False
+                self.assertEqual(len(messages), count)
+                self.assertEqual(len(restored), 1)
+                self.assertTrue(any("item=27 result=door-flag-repaired" in line for line in audits))
                 del inventory[8]  # Equipping moves it out of the scanned list.
                 equipped.add(8)
                 await watcher.poll()
