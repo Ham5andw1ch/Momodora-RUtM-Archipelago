@@ -381,10 +381,16 @@ namespace Momodora.Memory
             PickupIconChanges.Remove(offset);
         }
 
-        public bool UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons)
+        private static string PickupLabelResult(bool success, IEnumerable<int> sources)
         {
+            return (success ? "True" : "False") + "|" + string.Join(",", sources.OrderBy(source => source));
+        }
+
+        public string UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons)
+        {
+            var appliedSources = new HashSet<int>();
             if (!writable)
-                return false;
+                return PickupLabelResult(false, appliedSources);
             if (pickupLabelProcess != ProcessId)
             {
                 PickupLabels.Clear();
@@ -394,12 +400,13 @@ namespace Momodora.Memory
                 pickupLabelProcess = ProcessId;
             }
             if (labels.Count == 0 && PickupLabels.Count == 0 && PickupIconChanges.Count == 0 && ivoryBugRenderChanges == null)
-                return true;
+                return PickupLabelResult(true, appliedSources);
             if (!InGame || (room >= 0 && Room != room) || InConversation)
-                return false;
+                return PickupLabelResult(false, appliedSources);
 
             var desired = new Dictionary<int, byte[]>();
             var desiredIcons = new Dictionary<int, int>();
+            var desiredSources = new Dictionary<int, int>();
             if (labels.Count != 0)
             {
                 // A generic popup may be shared by several pickups. Only label it when
@@ -414,6 +421,7 @@ namespace Momodora.Memory
                     {
                         desired.Add(group.Key, label);
                         desiredIcons.Add(group.Key, icons[available[0]]);
+                        desiredSources.Add(group.Key, available[0]);
                     }
                 }
                 // The game appends a separate HP line to its Vitality Fragment popup.
@@ -467,11 +475,17 @@ namespace Momodora.Memory
                 if (!before.SequenceEqual(after))
                     changes.Add(new MemoryChange(slot, before, after));
                 if (changes.Count == 0)
+                {
+                    if (desiredSources.TryGetValue(entry.Key, out var unchangedSource))
+                        appliedSources.Add(unchangedSource);
                     continue;
+                }
                 if (!InGame || Room != room || InConversation ||
                     PickupLabelSlot(entry.Key) != slot || !MatchesMemory(changes))
-                    return false;
+                    return PickupLabelResult(false, appliedSources);
                 ApplyChanges(changes, entry.Key, null);
+                if (desiredSources.TryGetValue(entry.Key, out var appliedSource))
+                    appliedSources.Add(appliedSource);
                 if (renderChanges != null)
                     ivoryBugRenderChanges = renderChanges;
 
@@ -494,7 +508,7 @@ namespace Momodora.Memory
                 PickupLabels[entry.Key] = new MemoryChange(slot,
                     PickupLabels.TryGetValue(entry.Key, out var previous) ? previous.Before : before, after);
             }
-            return true;
+            return PickupLabelResult(true, appliedSources);
         }
 
         private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;

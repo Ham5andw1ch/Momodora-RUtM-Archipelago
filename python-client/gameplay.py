@@ -83,6 +83,8 @@ class Gameplay:
         self.meow_sent = False
         self.last_error = None
         self.pickup_label_room = None
+        self.pickup_label_sources = set()
+        self.pickup_label_sources_room = None
         self.pickup_label_error = None
         self.shop_room = None
         self.shop_stock = {}
@@ -107,6 +109,10 @@ class Gameplay:
         self.final_boss_seen = False
         self.goal_sent = False
         self.meow_sent = False
+        self.pickup_label_room = None
+        self.pickup_label_sources.clear()
+        self.pickup_label_sources_room = None
+        self.pickup_label_error = None
 
     async def run(self):
         while True:
@@ -297,7 +303,22 @@ class Gameplay:
             return
         newly_set = (sample.sources - prior.sources) & (sample.room_sources | prior.room_sources)
         for source in sorted(newly_set):
+            pickup_room = sample.room if source in sample.room_sources else prior.room
+            self.fallback_pickup_toast(source, pickup_room)
             self.queue_check(source)
+
+    def fallback_pickup_toast(self, source, room):
+        if self.pickup_label_sources_room == room and source in self.pickup_label_sources:
+            return
+        location = self.ctx.base_offset + source
+        if location in self.ctx.checked_locations:
+            text = "Location Already Checked"
+        elif location in self.ctx.missing_locations:
+            placement = self.placement_label(source)
+            text = f"Got {placement[1]}" if placement else f"Picked up {LOCATION_NAMES.get(source, 'an item')}"
+        else:
+            return
+        self.ctx.show_toast(text)
 
     async def soft_tissue_check(self, game, sample):
         ctx = self.ctx
@@ -358,6 +379,7 @@ class Gameplay:
         if sample is not None and sample.conversation:
             return
         entries = []
+        waiting_for_scout = False
         if sample is not None:
             for source in sorted(sample.room_sources - sample.sources):
                 location = self.ctx.base_offset + source
@@ -366,6 +388,7 @@ class Gameplay:
                 elif location in self.ctx.missing_locations:
                     placement = self.placement_label(source)
                     if placement is None:
+                        waiting_for_scout = True
                         continue
                     _, label = placement
                     text = f"Got {label}"
@@ -375,6 +398,11 @@ class Gameplay:
                     continue
                 encoded = b64encode(native_text(text, SHOP_DESCRIPTION_BYTES)).decode("ascii")
                 entries.append(f"{source}:{icon}:{encoded}")
+        if waiting_for_scout and self.pickup_label_error != "Waiting for Archipelago scout data.":
+            self.report("Native pickup text waiting for Archipelago scout data.")
+            self.pickup_label_error = "Waiting for Archipelago scout data."
+        elif not waiting_for_scout and not entries:
+            self.pickup_label_error = None
         room = sample.room if sample is not None else -1
         if not entries and self.pickup_label_room in (None, room):
             return
@@ -385,9 +413,28 @@ class Gameplay:
                 self.report(f"Native pickup text waiting: {error}")
                 self.pickup_label_error = str(error)
         else:
-            self.pickup_label_error = None
-            if response == "True":
+            status, separator, source_text = response.partition("|")
+            if not separator or status not in ("True", "False"):
+                raise BridgeError("The memory bridge returned an invalid pickup-label response.")
+            try:
+                applied_sources = {int(source) for source in source_text.split(",") if source}
+            except ValueError as error:
+                raise BridgeError("The memory bridge returned invalid pickup source IDs.") from error
+            if self.pickup_label_sources_room != room:
+                self.pickup_label_sources.clear()
+                self.pickup_label_sources_room = room
+            self.pickup_label_sources.update(applied_sources)
+            if status == "True":
+                self.pickup_label_error = None
                 self.pickup_label_room = room if entries else None
+                if not entries:
+                    self.pickup_label_sources.clear()
+                    self.pickup_label_sources_room = None
+            else:
+                message = "Native pickup text deferred by the memory bridge."
+                if message != self.pickup_label_error:
+                    self.report(message)
+                    self.pickup_label_error = message
 
     def shop_label(self, source):
         title = "Archipelago Item"

@@ -5,7 +5,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import game
 
@@ -40,9 +40,13 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             item_names=SimpleNamespace(lookup_in_slot=lambda *_: "Astral Charm"), player_names={2: "TestHarness"},
             items_received=[], slot_concerns_self=lambda player: player == 1,
             publish_room=AsyncMock(), munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
+            show_toast=Mock(),
         )
         self.watcher = gameplay.Gameplay(self.ctx, lambda message: None)
+        self.reports = []
+        self.watcher.report = self.reports.append
         self.game = AsyncMock()
+        self.pickup_response = None
         bridge = patch.object(gameplay, "open_game", self.open_bridge)
         bridge.start()
         self.addCleanup(bridge.stop)
@@ -56,9 +60,14 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
-        self.game.request.side_effect = lambda request: (
-            "True" if request.startswith("pickup-labels ") else replies[request]
-        )
+        def reply(request):
+            if request.startswith("pickup-labels "):
+                if self.pickup_response is not None:
+                    return self.pickup_response
+                return "True|" + ",".join(entry.split(":", 1)[0] for entry in request.split()[2:])
+            return replies[request]
+
+        self.game.request.side_effect = reply
         await self.watcher.poll()
 
     async def test_tracker_receives_exact_room_and_clears_at_title_screen(self):
@@ -80,6 +89,50 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.sync_inventory = False
         await self.poll()
         self.game.request.assert_any_await("pickup-labels -1")
+
+    async def test_native_pickup_text_reports_deferred_bridge_write_once(self):
+        self.game.request.side_effect = lambda request: (
+            "False|" if request.startswith("pickup-labels ") else
+            {"in-game": "True", "gameplay": "25|2|0|5|0|False|0|0||0|0|0|123",
+             "gameplay save-sync": "25|2|0|5|0|False|0|0||0|0|0|123|40"}.get(request, "True")
+        )
+        sample = gameplay.Snapshot.parse("25|2|0|5|0|False|0|0||0|0|0|123")
+
+        await self.watcher.update_pickup_labels(self.game, sample)
+        await self.watcher.update_pickup_labels(self.game, sample)
+
+        self.assertEqual(self.reports, ["Native pickup text deferred by the memory bridge."])
+
+    async def test_native_pickup_text_reports_missing_scout_data(self):
+        self.ctx.locations_info.pop(100)
+        sample = gameplay.Snapshot.parse("25|2|0|5|0|False|0|0||0|0|0|123")
+
+        await self.watcher.update_pickup_labels(self.game, sample)
+
+        self.assertEqual(self.reports, ["Native pickup text waiting for Archipelago scout data."])
+        self.game.request.assert_not_awaited()
+
+    async def test_pickup_without_native_label_uses_toast_fallback(self):
+        self.pickup_response = "False|"
+
+        await self.poll()
+        await self.poll(sources="0")
+
+        self.ctx.show_toast.assert_called_once_with("Got (Progression) Astral Charm for TestHarness")
+
+    async def test_pickup_with_native_label_does_not_duplicate_toast(self):
+        await self.poll()
+        await self.poll(sources="0")
+
+        self.ctx.show_toast.assert_not_called()
+
+    async def test_pickup_skipped_by_bridge_uses_toast_fallback(self):
+        self.pickup_response = "True|"
+
+        await self.poll()
+        await self.poll(sources="0")
+
+        self.ctx.show_toast.assert_called_once_with("Got (Progression) Astral Charm for TestHarness")
 
     async def test_confirmed_pickup_reloads_with_checked_label_and_archipelago_icon(self):
         self.ctx.checked_locations.add(100)

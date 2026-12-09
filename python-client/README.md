@@ -116,7 +116,8 @@ or the Archipelago logo for a reward sent to another slot. The Archipelago logo
 requires the matching startup proxy. Randomized Vitality Fragment popups omit the vanilla HP increase
 line. The original text appears if the pickup has no mapped dialogue
 entry, scouting is still pending, or two uncollected pickups in the room
-share the same dialogue entry.
+share the same dialogue entry. If the bridge did not install a native label,
+the client shows the reward name as an in-game toast when it detects the pickup.
 
 DeathLink and Fast Kill follow the room’s settings automatically. Boss-only
 DeathLink applies in boss rooms. The configured death count controls how many
