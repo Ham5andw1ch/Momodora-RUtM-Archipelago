@@ -9,7 +9,7 @@ from NetUtils import RawJSONtoTextParser
 from websockets.exceptions import ConnectionClosed
 
 from .game import GAME, GameWatcher, MunnySync, game_status, inventory_log, managed_item_ids, open_game
-from .gameplay import FINAL_BOSS_LOCATION, FRESH_SPRING_LEAF, LOCATION_NAMES, Gameplay
+from .gameplay import Gameplay
 from .Items import get_all_items
 from .toasts import send_toast
 
@@ -79,6 +79,15 @@ class MomodoraCommands(ClientCommandProcessor):
                 self.ctx.inventory_watcher.invalidate_sync()
         self.output(f"Automatic inventory restoration is {'on' if self.ctx.sync_inventory else 'off'}.")
 
+    def _cmd_verbose(self, mode=""):
+        """Use /verbose on or /verbose off to show or hide watcher messages."""
+        if mode in ("on", "off"):
+            self.ctx.verbose = mode == "on"
+        elif mode:
+            self.output("Usage: /verbose on or /verbose off")
+            return
+        self.output(f"Verbose logging is {'on' if self.ctx.verbose else 'off'}.")
+
 
 # Room lifecycle, history tracking, and launcher integration.
 class MomodoraContext(CommonContext):
@@ -108,13 +117,18 @@ class MomodoraContext(CommonContext):
         self.history_probe = None
         self.munny = None
         self.world_settings = {}
+        self.verbose = False
         self.toasts_enabled = True
         self.toast_parser = RawJSONtoTextParser(self)
         self.inventory_watcher = None
-        self.gameplay = Gameplay(self, logger.info)
+        self.gameplay = Gameplay(self, self.report)
         self.confirmation_scope = None
         self.confirmed_checks = set()
         self.last_confirmed_check = None
+
+    def report(self, message):
+        if self.verbose:
+            logger.info(message)
 
     async def open_map(self):
         if self.progress_map is None:
@@ -426,60 +440,17 @@ class MomodoraContext(CommonContext):
             connection = "Awaiting slot" if self.server else "Disconnected"
         if version == "1.07":
             connection += f" · Momodora {version}"
-        lines = [connection]
         action = self.readiness(connected, watcher)
-        if action:
-            lines.append(action)
+        lines = [connection, action or "Game ready."]
 
         if connected:
             enabled = self.server_locations
             confirmed = self.checked_locations & enabled
             pending = (gameplay.pending_checks & self.missing_locations) if same_scope else set()
-            dialogue = set()
-            if same_scope and self.sync_inventory:
-                dialogue = (gameplay.shop_dialogue_checks & self.missing_locations) - pending
             checks = f"Checks {len(confirmed)}/{len(enabled)} confirmed · {len(pending)} awaiting server"
-            if same_scope and gameplay.save_sync:
-                unsaved = gameplay.unsaved_checks & self.missing_locations
-                checks += f" · {len(unsaved)} waiting for a bell save"
-            if dialogue:
-                checks += f" · {len(dialogue)} shop purchase(s) waiting for dialogue to close"
-            lines.append(checks)
-            last = self.last_confirmed_check
-            last_name = "—"
-            if last is not None:
-                last_name = LOCATION_NAMES.get(last - self.base_offset) or self.location_names.lookup_in_slot(last, self.slot)
-            lines.append(f"Last confirmed check · {last_name}")
-
-            final = self.base_offset + FINAL_BOSS_LOCATION
-            queen = ("confirmed" if final in confirmed else
-                     "defeat observed" if same_scope and gameplay.final_boss_seen else "pending")
-            goal = self.world_settings.get("goal", 0)
-            progress = f"Queen {queen}"
-            if goal == 1:
-                earned = self.earned_items()
-                leaf = "waiting for item history"
-                if earned is not None:
-                    leaf = "received" if FRESH_SPRING_LEAF in earned else "pending"
-                progress = f"Fresh Spring Leaf {leaf} · {progress}"
-            elif goal == 2:
-                remaining = len((enabled - confirmed) - {final})
-                progress = f"{remaining} randomized checks remaining · {progress}"
-            goal_name = {0: "Any%", 1: "True Ending", 2: "100%"}[goal]
-            if same_scope and gameplay.goal_sent:
-                progress += " · Completion reported"
-            lines.append(f"{goal_name} goal · {progress}")
-
-            mode = self.world_settings.get("deathlink", 0)
-            mode_name = {0: "Off", 1: "Boss rooms", 2: "Always"}[mode]
-            deathlink = f"DeathLink {mode_name}"
-            threshold = self.world_settings.get("dl_amount", 1)
-            if mode and threshold > 1:
-                remaining = threshold - (gameplay.death_tally if same_scope else 0)
-                deathlink += f" · {remaining} eligible local death(s) until next link"
-            if mode and gameplay.linked_death:
-                deathlink += f" · Incoming link waiting ({gameplay.linked_death})"
-            lines.append(deathlink)
+        else:
+            checks = "Checks unavailable"
+        lines.append(checks)
 
         build = watcher.bridge_build if watcher else None
         pid = watcher.process if watcher else None
@@ -590,7 +561,7 @@ async def main(args):
         logger.warning("Could not open inventory diagnostics: %s", error)
 
     context.inventory_watcher = GameWatcher(
-        context.earned_items, logger.info, lambda: context.sync_inventory, item_name,
+        context.earned_items, context.report, lambda: context.sync_inventory, item_name,
         audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
         on_attach=context.toast_attached, munny_sync=lambda: context.munny,
         trim_guard=context.gameplay.trim_guard, temporary_items=context.gameplay.temporary_items,

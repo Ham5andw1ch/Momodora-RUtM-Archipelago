@@ -22,6 +22,11 @@ class Room:
         self.history_probe = None
         self.world_settings = {}
         self.locations = set()
+        self.verbose = False
+
+    def report(self, message):
+        if self.verbose:
+            print(message)
 
     async def send(self, socket, command, **fields):
         await socket.send(json.dumps([{"cmd": command, **fields}]))
@@ -106,7 +111,14 @@ class Room:
                 if command == "/quit":
                     return
                 if command == "/help":
-                    print("/received, /game, /quit. Plain text sends chat.")
+                    print("/received, /game, /verbose [on|off], /quit. Plain text sends chat.")
+                elif command == "/verbose":
+                    if argument in ("on", "off"):
+                        self.verbose = argument == "on"
+                    elif argument:
+                        print("Usage: /verbose on or /verbose off")
+                        continue
+                    print(f"Verbose logging is {'on' if self.verbose else 'off'}.")
                 elif command == "/received":
                     if not self.items:
                         print("No items received yet.")
@@ -157,7 +169,7 @@ async def play(args):
         thread.start()
         room = Room(args)
         tasks = [asyncio.create_task(room.receive(socket)), asyncio.create_task(room.commands(socket, lines))]
-        watcher = GameWatcher(room.earned_items, print,
+        watcher = GameWatcher(room.earned_items, room.report,
                               lambda: args.sync_inventory and not room.world_settings.get("save_sync"),
                               room.item_name,
                               managed_items=lambda: managed_item_ids(room.world_settings, room.locations),
