@@ -50,7 +50,11 @@ room uses that entry. The bridge retains the original references and restores
 them when the client clears the labels or enters a different room. Labels stay
 loaded after the pickup flag changes so a delayed popup can still read them.
 For randomized Vitality Fragment popups, the bridge also clears the separate
-HP increase line and restores it with the original pickup text. Use room
+HP increase line and restores it with the original pickup text. For relabeled
+Ivory Bug pickups, the bridge temporarily assigns the pickup to the native
+plain-text renderer through its unused `sys_dia11` case. The bridge checks
+both Steam 1.07 comparison literals before updating their bytes and restores
+them when the label is released. Use room
 `-1` with no labels to clear them regardless of room. Writes wait for conversation to
 close.
 

@@ -4,13 +4,17 @@ namespace Momodora.Memory
 {
     internal static class Sources107
     {
+        internal const int IvoryBugPickupOffset = 0xcc4;
+        // Steam 1.07 renderer comparison literals relative to the module base.
+        internal const int IvoryBugRenderKeyRva = 0x8dfa54;
+        internal const int PlainDialogueRenderKeyRva = 0x8dfa77;
         internal const int VitalityPickupOffset = 0xb1c;
         internal const int VitalityHpSuffixOffset = 0x3214;
 
         // Native pickup dialogue entries from the original 1.07 GameMonitor.
         private static readonly int[] PickupStringOffsets =
         {
-            0xcc4, 0x21dc, 0x256c, 0x28bc, 0x2c0c, 0x4084, 0x4434, VitalityPickupOffset,
+            IvoryBugPickupOffset, 0x21dc, 0x256c, 0x28bc, 0x2c0c, 0x4084, 0x4434, VitalityPickupOffset,
             0x27c, 0x4a8c, 0x4e3c, 0x11b0, 0x35cc, 0x317c, 0x3cac, 0x5494,
             0x5020, 0x1f0c, 0x2934, 0x2d84, 0x9f8, 0x428, 0x68a0, 0x6c10,
             0x2338, 0x2788, 0x2a58, 0x2eec, 0x3f4, 0x740, 0x5a60, 0x160,

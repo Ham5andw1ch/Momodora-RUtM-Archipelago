@@ -294,6 +294,7 @@ namespace Momodora.Memory
 
         private static int pickupLabelProcess;
         private static int pickupLabelRoom = -1;
+        private static List<MemoryChange> ivoryBugRenderChanges;
         private static readonly Dictionary<int, MemoryChange> PickupLabels =
             new Dictionary<int, MemoryChange>();
 
@@ -307,6 +308,26 @@ namespace Momodora.Memory
             return entry + 0x10;
         }
 
+        private List<MemoryChange> IvoryBugRenderOverrides()
+        {
+            // The renderer has a plain-text case for the unused sys_dia11 key.
+            // Give that case the Ivory Bug key, then disable the earlier count case.
+            // These are comparison literals, separate from pickup and localization keys.
+            var plainKey = moduleBase + Sources107.PlainDialogueRenderKeyRva;
+            var bugKey = moduleBase + Sources107.IvoryBugRenderKeyRva;
+            var plain = System.Text.Encoding.ASCII.GetBytes("sys_dia11\0");
+            var bug = System.Text.Encoding.ASCII.GetBytes("sys_dia03\0");
+            if (!Read(plainKey, plain.Length).SequenceEqual(plain) ||
+                !Read(bugKey, bug.Length).SequenceEqual(bug))
+                throw new InvalidOperationException("Ivory Bug renderer keys do not match Steam 1.07.");
+
+            return new List<MemoryChange>
+            {
+                new MemoryChange(plainKey + 7, new[] { plain[7], plain[8] }, new[] { bug[7], bug[8] }),
+                new MemoryChange(bugKey, new[] { bug[0] }, new[] { (byte)'!' }),
+            };
+        }
+
         public bool UpdatePickupLabels(int room, Dictionary<int, byte[]> labels)
         {
             if (!writable)
@@ -314,10 +335,11 @@ namespace Momodora.Memory
             if (pickupLabelProcess != ProcessId)
             {
                 PickupLabels.Clear();
+                ivoryBugRenderChanges = null;
                 pickupLabelRoom = -1;
                 pickupLabelProcess = ProcessId;
             }
-            if (labels.Count == 0 && PickupLabels.Count == 0)
+            if (labels.Count == 0 && PickupLabels.Count == 0 && ivoryBugRenderChanges == null)
                 return true;
             if (!InGame || (room >= 0 && Room != room) || InConversation)
                 return false;
@@ -356,6 +378,15 @@ namespace Momodora.Memory
                 }
             }
 
+            if (ivoryBugRenderChanges != null && !PickupLabels.ContainsKey(Sources107.IvoryBugPickupOffset))
+            {
+                var restore = ivoryBugRenderChanges.AsEnumerable().Reverse()
+                    .Where(change => Read(change.Address, change.After.Length).SequenceEqual(change.After))
+                    .Select(change => new MemoryChange(change.Address, change.After, change.Before)).ToList();
+                ApplyChanges(restore, Sources107.IvoryBugPickupOffset, null);
+                ivoryBugRenderChanges = null;
+            }
+
             pickupLabelRoom = room;
             foreach (var entry in desired)
             {
@@ -370,7 +401,17 @@ namespace Momodora.Memory
                 if (!InGame || Room != room || InConversation ||
                     PickupLabelSlot(entry.Key) != slot || !Read(slot, 4).SequenceEqual(before))
                     return false;
-                Write(slot, after);
+                if (entry.Key == Sources107.IvoryBugPickupOffset && ivoryBugRenderChanges == null)
+                {
+                    var renderChanges = IvoryBugRenderOverrides();
+                    var changes = new List<MemoryChange>(renderChanges) { new MemoryChange(slot, before, after) };
+                    if (!InGame || Room != room || InConversation || !MatchesMemory(changes))
+                        return false;
+                    ApplyChanges(changes, entry.Key, null);
+                    ivoryBugRenderChanges = renderChanges;
+                }
+                else
+                    Write(slot, after);
                 PickupLabels[entry.Key] = new MemoryChange(slot,
                     PickupLabels.TryGetValue(entry.Key, out var previous) ? previous.Before : before, after);
             }
