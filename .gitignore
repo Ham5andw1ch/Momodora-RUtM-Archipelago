@@ -5,10 +5,14 @@ __pycache__/
 python-client/momo4.apworld
 memory-helper/Momodora.MemoryHost.exe
 memory-helper/d3dx9_43.dll
+python-client/out/
+memory-helper/out/
+/out/
 
 python-client/test-room/AP_*.zip
 memory-helper/.build/
 
 /AGENTS.local.md
 
+python-client/MomodoraAP.zip
 python-client/Momodora-Beta.zip

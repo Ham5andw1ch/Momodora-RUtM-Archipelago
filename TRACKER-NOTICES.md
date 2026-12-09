@@ -1,11 +1,13 @@
 # Momodora Progress Map notices
 
-The browser interface was written for MomodoraStandalone. PopTracker and
-Anonymous Heap’s Aria of Sorrow tracker informed the feature design.
+The browser interface was written for MomodoraStandalone. PopTracker informed
+its feature design. We credit anonymous-heap for their work on the Castlevania:
+Aria of Sorrow randomizer, which inspired this tracker.
 
-The browser renders vector pieces derived from Sassyvania’s full room map in the
-[Momodora RUtM Maptracker pack](https://github.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/tree/a194b709fd57d96e2209f8adee627f797e65d1ab).
-The map depicts Momodora: Reverie Under the Moonlight by Bombservice.
+We credit Sassyvania for their work on the [Momodora RUtM Maptracker
+pack](https://github.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/tree/a194b709fd57d96e2209f8adee627f797e65d1ab),
+from which the browser's vector map pieces are derived. The map depicts
+Momodora: Reverie Under the Moonlight by Bombservice.
 
 The bundled AP check coordinate table uses locations from Sassyvania’s pack and
 room positions cross-referenced with kickerntaru’s

@@ -59,7 +59,7 @@ The live tracker reports position and stores visited rooms in Archipelago by tea
 - The overlay receives bounded loopback UDP messages on port `43808` with optional RGB spans; the sender and renderer are [toasts.py](python-client/toasts.py) and [MomodoraOverlay.cpp](memory-helper/MomodoraOverlay.cpp).
 - Door flag repairs for keys already in inventory are audited without showing an item restore toast.
 - The overlay displays a startup toast using the mod version in [VERSION](VERSION). The APWorld build uses the same version in its metadata. The Launcher client sends a separate toast after the bridge confirms game attachment.
-- [build.sh](build.sh) invokes [build_apworld.py](python-client/build_apworld.py) to combine the upstream world rules with this client and the compiled bridge executable and bundles the result with the native startup proxy and toast overlay. The upstream checkout is the authoritative source for the world rules.
+- [build.sh](build.sh) on Linux and [build.bat](build.bat) on Windows invoke the shared root orchestrator [build.py](build.py). It builds the managed bridge and native startup proxy through [build_artifacts.py](memory-helper/build_artifacts.py), then packages the upstream world rules with this Python client and tracker web assets. Artifacts go to `memory-helper/out/`, `python-client/out/`, and root `out/`. The upstream checkout is the authoritative source for the world rules.
 - The memory bridge keeps item IDs and remaining uses aligned when editing inventory. It also repairs equipped uses for unlimited-use deliveries using the 1.07 item data.
 
 ## Checks

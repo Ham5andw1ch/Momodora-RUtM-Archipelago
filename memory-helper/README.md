@@ -2,6 +2,8 @@
 
 This folder owns the Windows-process boundary for Momodora 1.07, plus the optional native startup proxy and Direct3D 9 toast overlay. Keep game-specific offsets and layouts here; the Python client should only speak the bridge protocol.
 
+The repository-root [README](../README.md) is the project entry point. The project license is maintained in [LICENSE](../LICENSE); Dear ImGui's separate license is included in [DearImGui-LICENSE.txt](DearImGui-LICENSE.txt).
+
 Inventory reconciliation uses the loaded save's Eri trade flag (source 29)
 to keep a spent Hazel Badge consumed. The bridge trims a previously restored
 badge and skips future grants while that save records the completed trade.
@@ -124,8 +126,9 @@ Temporary Fresh Spring Leaf grants leave the spring pickup flag alone.
 | [MomodoraLoader.c](MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
 | [MomodoraLoader.def](MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
 | [MomodoraOverlay.cpp](MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
-| [build.sh](build.sh) | Compiles the memory and source-map code directly into `Momodora.MemoryHost.exe` with Mono |
-| [build-loader.sh](build-loader.sh) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay |
+| [build.sh](build.sh) | Compiles the memory and source-map code into `out/MomodoraBridge/Momodora.MemoryHost.exe` with Mono |
+| [build_artifacts.py](build_artifacts.py) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay on Linux and Windows |
+| [build-loader.sh](build-loader.sh) | Linux compatibility wrapper for the full artifact build |
 
 ## Change guide
 
@@ -140,13 +143,13 @@ Temporary Fresh Spring Leaf grants leave the spring pickup flag alone.
 
 ## Build
 
-From this directory, run `./build.sh` for the C# bridge. Run `./build-loader.sh` to additionally build the 32-bit Direct3D proxy; this needs the MinGW-w64 cross compilers and downloads a checksum-pinned Dear ImGui source archive on first build. Generated build products are ignored by Git.
+From the repository root, run `./build.sh` on Linux or `build.bat` on Windows to build the bridge, 32-bit Direct3D proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build needs Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 GCC/G++ toolchain available on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui source archive. Generated build products are ignored by Git. The `out/` directory mirrors the ZIP's game install layout: copy its contents beside `MomodoraRUtM.exe`. To build just the C# bridge, run `./build.sh` from this directory on Linux.
 
 ## Launcher diagnostics
 
 The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` after the version handshake. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
 
-The beta ZIP produced by the root `./build.sh` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld embeds the same host executable. See [Beta setup](../python-client/BETA_SETUP.md).
+The release ZIP at repository-root `out/MomodoraAP.zip` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld at `python-client/out/momo4.apworld` embeds the same host executable. See [Beta setup](../python-client/BETA_SETUP.md).
 
 The `reconcile` command returns `FlagOnly` when it repairs a Garden, Cinder,
 or Monastery Key door flag while the player already has the key. Item restores

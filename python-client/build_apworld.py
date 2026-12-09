@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -12,11 +13,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path,
                         default=project.parent / "MomodoraArchipelagoRandomizer")
-    parser.add_argument("--output", type=Path, default=client / "momo4.apworld")
+    parser.add_argument("--output", type=Path, default=client / "out" / "momo4.apworld")
     parser.add_argument("--release-output", type=Path,
-                        help="Release ZIP path (default: Momodora-Beta.zip next to the APWorld)")
+                        help="Release ZIP path (default: out/MomodoraAP.zip at the repository root)")
+    parser.add_argument("--skip-memory-build", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    release = args.release_output or args.output.with_name("Momodora-Beta.zip")
+    release = args.release_output or project / "out" / "MomodoraAP.zip"
     if release.resolve() == args.output.resolve():
         parser.error("The APWorld and release ZIP must have different paths")
 
@@ -27,8 +29,12 @@ def main():
         parser.error("--upstream must point to the original MomodoraArchipelagoRandomizer checkout")
 
     memory = project / "memory-helper"
+    memory_output = memory / "out"
     host_name = "Momodora.MemoryHost.exe"
-    subprocess.run([str(memory / "build-loader.sh")], check=True)
+    host_path = memory_output / "MomodoraBridge" / host_name
+    loader_path = memory_output / "d3dx9_43.dll"
+    if not args.skip_memory_build:
+        subprocess.run([sys.executable, str(memory / "build_artifacts.py")], check=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
         for source in sorted(world.rglob("*")):
@@ -49,7 +55,7 @@ def main():
         for name in ("index.html", "map.css", "map.js", "map-topology.js", "area-colors.json", "rooms.json", "map-pieces.json"):
             archive.write(client / "tracker_web" / name, "momo4/tracker_web/" + name)
         archive.write(project / "TRACKER-NOTICES.md", "momo4/TRACKER-NOTICES.md")
-        archive.write(memory / host_name, "momo4/" + host_name)
+        archive.write(host_path, "momo4/" + host_name)
         archive.write(license_file, "momo4/LICENSE")
         archive.write(project / "VERSION", "momo4/VERSION")
         archive.writestr("momo4/archipelago.json", json.dumps({
@@ -61,10 +67,10 @@ def main():
     release.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(release, "w", ZIP_DEFLATED) as archive:
         archive.write(args.output, "momo4.apworld")
-        archive.write(memory / host_name, "MomodoraBridge/" + host_name)
-        archive.write(memory / "d3dx9_43.dll", "d3dx9_43.dll")
+        archive.write(host_path, "MomodoraBridge/" + host_name)
+        archive.write(loader_path, "d3dx9_43.dll")
         archive.write(client / "BETA_SETUP.md", "README.md")
-        archive.write(memory / "LICENSE", "LICENSE")
+        archive.write(project / "LICENSE", "LICENSE")
         archive.write(project / "TRACKER-NOTICES.md", "TRACKER-NOTICES.md")
         archive.write(memory / "DearImGui-LICENSE.txt", "DearImGui-LICENSE.txt")
 

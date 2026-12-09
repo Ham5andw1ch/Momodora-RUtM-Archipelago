@@ -2,13 +2,13 @@
 
 The client runs natively on Linux. The C# memory bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
 
-For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md). The project-wide index is [CODEBASE.md](../CODEBASE.md).
+For the project overview and root build instructions, see the repository [README](../README.md). For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md) and the [codebase map](../CODEBASE.md).
 
 ## Beta setup
 
-Extract `Momodora-Beta.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
+Extract `MomodoraAP.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
 
-Run `./build.sh` from the repository root to build the ZIP on Linux with Python 3, Mono development tools, and the 32-bit MinGW-w64 C and C++ cross-compilers installed. The first build uses `curl`, `sha256sum`, and `tar` to download and verify Dear ImGui. The default expects a sibling checkout of `ordinary-magic/MomodoraArchipelagoRandomizer`. Pass `--upstream PATH` to select another checkout or `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/Momodora-Beta.zip` alongside `python-client/momo4.apworld` and leaves the bridge executable and DirectX proxy in `memory-helper/`. The APWorld preserves upstream rules and IDs.
+Run `./build.sh` from the repository root on Linux or `build.bat` on Windows to build the bridge, native DirectX proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build requires Python 3, a C# compiler (`mcs` or `csc`), and the 32-bit i686 MinGW-w64 C and C++ compilers on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui archive. The default expects a sibling checkout of `MomodoraArchipelagoRandomizer`. Pass `--upstream PATH` to select another checkout or `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/out/momo4.apworld` and `out/MomodoraAP.zip`; bridge files are placed in `memory-helper/out/` in the same folder structure as the ZIP. The APWorld preserves upstream rules and IDs.
 
 The Momodora panel appears below the room connection controls and keeps connection, game readiness, and check progress in fixed rows. Gameplay events appear in the client chat. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 

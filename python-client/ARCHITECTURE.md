@@ -103,17 +103,23 @@ Incoming DeathLink events are cleared when the room connection changes. An event
 ```mermaid
 flowchart LR
     Upstream[Upstream Momodora APWorld]
-    Local[archipelago_client.py, game.py,<br/>gameplay.py, toasts.py]
-    BridgeBuild[memory-helper/build.sh]
-    Archive[momo4.apworld]
+    Local[archipelago_client.py, game.py,<br/>gameplay.py, toasts.py, tracker web assets]
+    Root[Root build.py]
+    BridgeBuild[memory-helper/build_artifacts.py]
+    BridgeOut[memory-helper/out/]
+    Package[build_apworld.py]
+    Archive[python-client/out/momo4.apworld]
+    Release[out/MomodoraAP.zip]
 
-    Upstream -->|world rules and data| Package[build_apworld.py]
+    Root --> BridgeBuild --> BridgeOut
+    Root --> Package
+    Upstream -->|world rules and data| Package
     Local --> Package
-    BridgeBuild -->|DLL and host executable| Package
-    Package --> Archive
+    BridgeOut --> Package
+    Package --> Archive --> Release
 ```
 
-`build_apworld.py` expects the upstream `MomodoraArchipelagoRandomizer` checkout next to this project by default. Override it with `--upstream PATH`. The archive and compiled binaries are generated artifacts; edit the local client source here and the authoritative world logic upstream.
+`build_apworld.py` expects the upstream `MomodoraArchipelagoRandomizer` checkout next to this project by default. Override it with `--upstream PATH`. The APWorld is generated at `python-client/out/momo4.apworld`, the bridge files at `memory-helper/out/`, and the release ZIP at root `out/MomodoraAP.zip`. The archive and compiled binaries are generated artifacts; edit the local client source here and the authoritative world logic upstream.
 
 ## Source map
 
@@ -173,7 +179,7 @@ Pickup text bridge errors are reported independently of location checks.
 
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
-The repository's `./build.sh` forwards its arguments to `build_apworld.py`. The packager builds the single-file bridge executable and the native DirectX startup proxy with the toast overlay. It embeds the host in the launcher APWorld and packages that APWorld, the host under `MomodoraBridge/`, the proxy, and the setup instructions and licenses in `Momodora-Beta.zip`. Use `--release-output PATH` to change the ZIP path.
+The repository's `./build.sh` (Linux) and `build.bat` (Windows) invoke the shared root `build.py` orchestrator. It first calls `memory-helper/build_artifacts.py` for the single-file bridge executable and native DirectX startup proxy with the toast overlay, then calls `build_apworld.py` to embed the Python Launcher client and tracker web assets in the APWorld and package that APWorld, the host under `MomodoraBridge/`, the proxy, setup instructions, and licenses in `MomodoraAP.zip`. Running `build_apworld.py` directly also builds the memory artifacts unless `--skip-memory-build` is supplied. Use `--release-output PATH` to change the ZIP path.
 
 ## Progress map
 

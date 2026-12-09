@@ -182,9 +182,9 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
 
     def test_bridge_covers_every_apworld_inventory_id(self):
         root = Path(__file__).resolve().parent
-        archive = root / "momo4.apworld"
+        archive = root / "out" / "momo4.apworld"
         if not archive.exists():
-            self.skipTest("Build momo4.apworld to check inventory coverage.")
+            self.skipTest("Build python-client/out/momo4.apworld to check inventory coverage.")
         with ZipFile(archive) as package:
             upstream = package.read("momo4/Items.py").decode()
         ap_items = {int(item) for item in re.findall(r": ItemData\((\d+)", upstream)}
