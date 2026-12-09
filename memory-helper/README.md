@@ -41,6 +41,30 @@ embedded from [VERSION](../VERSION). The host echoes its greeting on success
 and closes the connection on mismatch, before attaching to the game or
 processing commands. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
 
+The `pickup-labels ROOM [SOURCE:ICON:LABEL ...]` request accepts base64-encoded
+UTF-8 labels up to 239 bytes. The icon is the local Momodora item ID,
+or `-1` for a reward sent to another slot. On regular pickups, the bridge
+temporarily replaces the native dialogue sprite frame with the reward frame.
+The startup proxy installs the Archipelago icon in unused inventory frame 33
+after identifying the Steam 1.07 texture atlas. Foreign pickups keep their
+native icon if the proxy cannot install the replacement. Pickups with no native
+sprite display or with a shared native frame value keep their existing
+presentation. A local Vitality Fragment reward uses the shared fragment icon. The writable Steam 1.07 bridge preloads native
+pickup dialogue through the upstream source-to-string map and checks each
+English dialogue key against the loaded language table before writing. It replaces a
+GameMaker string reference only when one uncollected source in the current
+room uses that entry. The bridge retains the original references and restores
+them when the client clears the labels or enters a different room. Labels stay
+loaded after the pickup flag changes so a delayed popup can still read them.
+For randomized Vitality Fragment popups, the bridge also clears the separate
+HP increase line and restores it with the original pickup text. For relabeled
+Ivory Bug pickups, the bridge temporarily assigns the pickup to the native
+plain-text renderer through its unused `sys_dia11` case. The bridge checks
+both Steam 1.07 comparison literals before updating their bytes and restores
+them when the label is released. Use room
+`-1` with no labels to clear them regardless of room. Writes wait for conversation to
+close.
+
 The `shop-set SOURCE EXPECTED REPLACEMENT [LABEL]` request accepts a
 Base64-encoded label containing a UTF-8 title (up to 47 bytes), a NUL
 separator, and a UTF-8 second-page description (up to 239 bytes). A payload

@@ -292,6 +292,211 @@ namespace Momodora.Memory
             Buffer.BlockCopy(bytes, 0, buffer, offset + ShopStringHeaderSize, bytes.Length);
         }
 
+        private static int pickupLabelProcess;
+        private static int pickupLabelRoom = -1;
+        private static List<MemoryChange> ivoryBugRenderChanges;
+        private static readonly Dictionary<int, List<MemoryChange>> PickupIconChanges =
+            new Dictionary<int, List<MemoryChange>>();
+        private const int ArchipelagoPickupFrame = 33;
+        private static readonly Dictionary<int, MemoryChange> PickupLabels =
+            new Dictionary<int, MemoryChange>();
+
+        private long PickupLabelSlot(int offset)
+        {
+            var table = Follow(0x23782B8, 0xC, 0x0, 0x0);
+            var entry = ReadPointer(ReadPointer(table + offset) + 0xC);
+            var key = System.Text.Encoding.ASCII.GetBytes(Sources107.PickupStringKey(offset) + "\0");
+            if (ReadInt32(entry + 12) != 1 || !Read(ReadPointer(ReadPointer(entry)), key.Length).SequenceEqual(key))
+                throw new InvalidOperationException("Native pickup dialogue entry does not match its expected key.");
+            return entry + 0x10;
+        }
+
+        private List<MemoryChange> IvoryBugRenderOverrides()
+        {
+            // The renderer has a plain-text case for the unused sys_dia11 key.
+            // Give that case the Ivory Bug key, then disable the earlier count case.
+            // These are comparison literals, separate from pickup and localization keys.
+            var plainKey = moduleBase + Sources107.PlainDialogueRenderKeyRva;
+            var bugKey = moduleBase + Sources107.IvoryBugRenderKeyRva;
+            var plain = System.Text.Encoding.ASCII.GetBytes("sys_dia11\0");
+            var bug = System.Text.Encoding.ASCII.GetBytes("sys_dia03\0");
+            if (!Read(plainKey, plain.Length).SequenceEqual(plain) ||
+                !Read(bugKey, bug.Length).SequenceEqual(bug))
+                throw new InvalidOperationException("Ivory Bug renderer keys do not match Steam 1.07.");
+
+            return new List<MemoryChange>
+            {
+                new MemoryChange(plainKey + 7, new[] { plain[7], plain[8] }, new[] { bug[7], bug[8] }),
+                new MemoryChange(bugKey, new[] { bug[0] }, new[] { (byte)'!' }),
+            };
+        }
+
+        private List<MemoryChange> PickupIconOverrides(int offset, int item)
+        {
+            var frames = Sources107.PickupFrames(offset);
+            if (frames.Length == 0)
+                return new List<MemoryChange>();
+            if (item == -1)
+            {
+                if (!System.Threading.EventWaitHandle.TryOpenExisting(
+                    $@"Local\MomodoraPickupIcon-{ProcessId}", out var ready))
+                    return new List<MemoryChange>();
+                using (ready)
+                    if (!ready.WaitOne(0))
+                        return new List<MemoryChange>();
+                item = ArchipelagoPickupFrame;
+            }
+            // The inventory sheet shares one frame across the crest fragments.
+            // Vitality has no inventory frame, so reuse the fragment icon.
+            item = Math.Min(item, 53);
+
+            var vanilla = BitConverter.GetBytes((double)frames[0]);
+            var replacement = BitConverter.GetBytes((double)item).Skip(4).ToArray();
+            var changes = new List<MemoryChange>();
+            PickupIconChanges.TryGetValue(offset, out var previous);
+            foreach (var rva in frames.Skip(1))
+            {
+                var address = moduleBase + rva;
+                var current = Read(address, 16);
+                var original = previous?.FirstOrDefault(change => change.Address == address + 4);
+                var expected = original == null ? vanilla.Skip(4) : original.After;
+                if (!current.Take(4).SequenceEqual(vanilla.Take(4)) ||
+                    !current.Skip(4).Take(4).SequenceEqual(expected) ||
+                    current.Skip(8).Any(value => value != 0))
+                    return new List<MemoryChange>();
+                if (!expected.SequenceEqual(replacement))
+                    changes.Add(new MemoryChange(address + 4, expected.ToArray(), replacement));
+            }
+            return changes;
+        }
+
+        private void RestorePickupIcons(int offset)
+        {
+            if (!PickupIconChanges.TryGetValue(offset, out var changes))
+                return;
+            var restore = changes
+                .Where(change => Read(change.Address, 4).SequenceEqual(change.After))
+                .Select(change => new MemoryChange(change.Address, change.After, change.Before)).ToList();
+            ApplyChanges(restore, offset, null);
+            PickupIconChanges.Remove(offset);
+        }
+
+        public bool UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons)
+        {
+            if (!writable)
+                return false;
+            if (pickupLabelProcess != ProcessId)
+            {
+                PickupLabels.Clear();
+                PickupIconChanges.Clear();
+                ivoryBugRenderChanges = null;
+                pickupLabelRoom = -1;
+                pickupLabelProcess = ProcessId;
+            }
+            if (labels.Count == 0 && PickupLabels.Count == 0 && PickupIconChanges.Count == 0 && ivoryBugRenderChanges == null)
+                return true;
+            if (!InGame || (room >= 0 && Room != room) || InConversation)
+                return false;
+
+            var desired = new Dictionary<int, byte[]>();
+            var desiredIcons = new Dictionary<int, int>();
+            if (labels.Count != 0)
+            {
+                // A generic popup may be shared by several pickups. Only label it when
+                // one live source can trigger it in this room.
+                foreach (var group in FieldSources.Where(source => Sources107.IsInRoom(source, room))
+                    .GroupBy(Sources107.PickupStringOffset))
+                {
+                    if (group.Key < 0)
+                        continue;
+                    var available = group.Where(source => ReadSource(source) == 0).Take(2).ToArray();
+                    if (available.Length == 1 && labels.TryGetValue(available[0], out var label))
+                    {
+                        desired.Add(group.Key, label);
+                        desiredIcons.Add(group.Key, icons[available[0]]);
+                    }
+                }
+                // The game appends a separate HP line to its Vitality Fragment popup.
+                if (desired.ContainsKey(Sources107.VitalityPickupOffset))
+                    desired.Add(Sources107.VitalityHpSuffixOffset, new byte[0]);
+            }
+
+            foreach (var offset in PickupLabels.Keys.ToArray())
+            {
+                var change = PickupLabels[offset];
+                var slot = PickupLabelSlot(offset);
+                if (slot != change.Address || ReadInt32(slot + 12) != 1 ||
+                    !Read(slot, 4).SequenceEqual(change.After))
+                    PickupLabels.Remove(offset);
+                // The pickup flag can change before the game finishes opening its popup.
+                else if (room != pickupLabelRoom)
+                {
+                    Write(slot, change.Before);
+                    PickupLabels.Remove(offset);
+                }
+            }
+
+            foreach (var offset in PickupIconChanges.Keys.Where(offset => !PickupLabels.ContainsKey(offset)).ToArray())
+                RestorePickupIcons(offset);
+
+            if (ivoryBugRenderChanges != null && !PickupLabels.ContainsKey(Sources107.IvoryBugPickupOffset))
+            {
+                var restore = ivoryBugRenderChanges.AsEnumerable().Reverse()
+                    .Where(change => Read(change.Address, change.After.Length).SequenceEqual(change.After))
+                    .Select(change => new MemoryChange(change.Address, change.After, change.Before)).ToList();
+                ApplyChanges(restore, Sources107.IvoryBugPickupOffset, null);
+                ivoryBugRenderChanges = null;
+            }
+
+            pickupLabelRoom = room;
+            foreach (var entry in desired)
+            {
+                var slot = PickupLabelSlot(entry.Key);
+                var before = Read(slot, 4);
+                if (ReadInt32(slot + 12) != 1 || BitConverter.ToUInt32(before, 0) == 0)
+                    throw new InvalidOperationException("Native pickup text has an unexpected format.");
+                var buffer = ShopLabels(new byte[0], entry.Value) + ShopTitleSize;
+                var after = BitConverter.GetBytes(checked((uint)buffer));
+                var iconChanges = desiredIcons.TryGetValue(entry.Key, out var item)
+                    ? PickupIconOverrides(entry.Key, item) : new List<MemoryChange>();
+                var renderChanges = entry.Key == Sources107.IvoryBugPickupOffset && ivoryBugRenderChanges == null
+                    ? IvoryBugRenderOverrides() : null;
+                var changes = new List<MemoryChange>(iconChanges);
+                if (renderChanges != null)
+                    changes.AddRange(renderChanges);
+                if (!before.SequenceEqual(after))
+                    changes.Add(new MemoryChange(slot, before, after));
+                if (changes.Count == 0)
+                    continue;
+                if (!InGame || Room != room || InConversation ||
+                    PickupLabelSlot(entry.Key) != slot || !MatchesMemory(changes))
+                    return false;
+                ApplyChanges(changes, entry.Key, null);
+                if (renderChanges != null)
+                    ivoryBugRenderChanges = renderChanges;
+
+                if (iconChanges.Count != 0)
+                {
+                    if (!PickupIconChanges.TryGetValue(entry.Key, out var originals))
+                    {
+                        originals = new List<MemoryChange>();
+                        PickupIconChanges.Add(entry.Key, originals);
+                    }
+                    foreach (var change in iconChanges)
+                    {
+                        var original = originals.FindIndex(value => value.Address == change.Address);
+                        if (original < 0)
+                            originals.Add(change);
+                        else
+                            originals[original] = new MemoryChange(change.Address, originals[original].Before, change.After);
+                    }
+                }
+                PickupLabels[entry.Key] = new MemoryChange(slot,
+                    PickupLabels.TryGetValue(entry.Key, out var previous) ? previous.Before : before, after);
+            }
+            return true;
+        }
+
         private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;
 
         private void QueueShopLabels(List<MemoryChange> changes, long itemInfo, byte[] payload)

@@ -157,6 +157,16 @@ sending a memory request. The APWorld packages [VERSION](../VERSION) alongside
 the client. After checking the bridge's greeting, the client sends its own
 version and waits for confirmation.
 
+The gameplay watcher formats native pickup labels from the same scout data
+as the full shop prompt and submits them with `pickup-labels` before checking
+new pickup flags. Labels remain loaded through the pickup animation. The
+watcher uses the current room’s unchecked field sources and
+clears its labels after leaving those rooms, disconnecting, or pausing sync.
+The same request sends each reward's native item ID for a local placement or
+`-1` for a foreign placement so regular pickup popups can show its icon.
+
+Pickup text bridge errors are reported independently of location checks.
+
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
 The repository's `./build.sh` forwards its arguments to `build_apworld.py`. The packager builds the single-file bridge executable and the native DirectX startup proxy with the toast overlay. It embeds the host in the launcher APWorld and packages that APWorld, the host under `MomodoraBridge/`, the proxy, and the setup instructions and licenses in `Momodora-Beta.zip`. Use `--release-output PATH` to change the ZIP path.

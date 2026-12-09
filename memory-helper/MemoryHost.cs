@@ -200,6 +200,26 @@ internal static class MemoryHost
                 return game.RestoreMunny(expectedMunny, deaths, munny, process, saves).ToString();
         }
 
+        if (fields.Length >= 2 && fields[0] == "pickup-labels" && int.TryParse(fields[1], out var pickupRoom))
+        {
+            var labels = new Dictionary<int, byte[]>();
+            var icons = new Dictionary<int, int>();
+            foreach (var field in fields.Skip(2))
+            {
+                var pair = field.Split(':');
+                if (pair.Length != 3 || !int.TryParse(pair[0], out var pickupSource) ||
+                    !int.TryParse(pair[1], out var icon) || icon < -1 || icon > 54 ||
+                    Sources107.PickupStringOffset(pickupSource) < 0 || pickupRoom < 0)
+                    throw new ArgumentException("Invalid pickup source.");
+                var label = Convert.FromBase64String(pair[2]);
+                if (label.Length == 0 || label.Length > 239 || label.Contains((byte)0))
+                    throw new ArgumentException("Invalid pickup text.");
+                labels.Add(pickupSource, label);
+                icons.Add(pickupSource, icon);
+            }
+            return game.UpdatePickupLabels(pickupRoom, labels, icons).ToString();
+        }
+
         if ((fields.Length == 4 || fields.Length == 5) && fields[0] == "shop-set" &&
             int.TryParse(fields[1], out var source) &&
             double.TryParse(fields[2], out var expected) && double.TryParse(fields[3], out var replacement))

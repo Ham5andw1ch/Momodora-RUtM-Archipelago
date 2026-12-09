@@ -1,4 +1,5 @@
 import sys
+from base64 import b64decode
 from contextlib import asynccontextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -35,7 +36,8 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             room_scope=lambda: ("room", 0, 1), sync_inventory=True,
             missing_locations={100, 108, 183}, checked_locations=set(),
             earned_items=lambda: [], send_msgs=AsyncMock(), toast_location=lambda location: None,
-            locations_info={100: SimpleNamespace(item=105, player=2), 108: SimpleNamespace(item=104, player=1)},
+            locations_info={100: SimpleNamespace(item=105, player=2, flags=1), 108: SimpleNamespace(item=104, player=1)},
+            item_names=SimpleNamespace(lookup_in_slot=lambda *_: "Astral Charm"), player_names={2: "TestHarness"},
             items_received=[], slot_concerns_self=lambda player: player == 1,
             publish_room=AsyncMock(), munny=None, inventory_watcher=SimpleNamespace(bridge_writable=True),
         )
@@ -49,12 +51,14 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
     async def open_bridge(self):
         yield self.game
 
-    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40, room=25):
-        payload = f"{room}|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|0|0|{process}"
+    async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40, room=25, room_sources="0"):
+        payload = f"{room}|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|{room_sources}|0|{process}"
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
-        self.game.request.side_effect = replies.__getitem__
+        self.game.request.side_effect = lambda request: (
+            "True" if request.startswith("pickup-labels ") else replies[request]
+        )
         await self.watcher.poll()
 
     async def test_tracker_receives_exact_room_and_clears_at_title_screen(self):
@@ -63,6 +67,39 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.poll(loaded=False)
         self.assertEqual([call.args for call in self.ctx.publish_room.await_args_list],
                          [(0,), (183,), (None,)])
+
+    async def test_native_pickup_text_preloads_and_clears_when_sync_pauses(self):
+        await self.poll()
+        request = next(call.args[0] for call in self.game.request.await_args_list
+                       if call.args[0].startswith("pickup-labels "))
+        command, room, entry = request.split()
+        source, icon, encoded = entry.split(":")
+        self.assertEqual((command, room, source, icon), ("pickup-labels", "25", "0", "-1"))
+        self.assertEqual(b64decode(encoded).decode(), "Got (Progression) Astral Charm for TestHarness")
+
+        self.ctx.sync_inventory = False
+        await self.poll()
+        self.game.request.assert_any_await("pickup-labels -1")
+
+    async def test_native_pickup_text_stays_loaded_until_room_exit(self):
+        await self.poll(room=39, room_sources="39")
+        self.ctx.missing_locations.add(139)
+        self.ctx.locations_info[139] = SimpleNamespace(item=105, player=1, flags=1)
+        await self.poll(room=39, room_sources="39")
+        self.assertEqual(self.watcher.pickup_label_room, 39)
+        request = next(call.args[0] for call in self.game.request.await_args_list
+                       if call.args[0].startswith("pickup-labels "))
+        self.assertEqual(request.split()[2].split(":")[:2], ["39", "5"])
+
+        self.game.request.reset_mock()
+        await self.poll(room=39, room_sources="39", sources="39")
+        self.assertFalse(any(call.args[0].startswith("pickup-labels ")
+                             for call in self.game.request.await_args_list))
+        self.assertEqual(self.watcher.pickup_label_room, 39)
+
+        await self.poll(room=40, room_sources="", sources="39")
+        self.game.request.assert_any_await("pickup-labels 40")
+        self.assertIsNone(self.watcher.pickup_label_room)
 
     async def test_field_and_shop_checks_wait_for_bell_then_retry_until_acknowledged(self):
         await self.poll()

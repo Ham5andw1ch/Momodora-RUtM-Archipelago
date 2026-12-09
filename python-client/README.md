@@ -103,8 +103,17 @@ TestHarness**. The recipient is shown for items sent to another slot.
 If scouting finishes while the dialogue
 is open, close and reopen it to refresh the text. Use `/shop` or `/shops` to see
 the full names and recipients. Rebuild and update both the APWorld and the
-memory bridge to use in-game shop names. Native pickup text can still differ
-from what Archipelago sends.
+memory bridge to use in-game shop names.
+
+With inventory sync enabled, native field pickup messages show the scouted
+reward once the client has loaded it for the current room. Expect text such
+as **Got (Progression) Astral Charm for TestHarness**. Local rewards omit the
+recipient. Regular pickup popups with a mapped sprite show the local item's icon
+or the Archipelago logo for a reward sent to another slot. The Archipelago logo
+requires the matching startup proxy. Randomized Vitality Fragment popups omit the vanilla HP increase
+line. The original text appears if the pickup has no mapped dialogue
+entry, scouting is still pending, or two uncollected pickups in the room
+share the same dialogue entry.
 
 DeathLink and Fast Kill follow the room’s settings automatically. Boss-only
 DeathLink applies in boss rooms. The configured death count controls how many

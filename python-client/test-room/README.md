@@ -85,7 +85,10 @@ check test below.
 Use the fixture generated from both current YAML files. The first Bellflower
 picked up by **MomodoraTest** in room 25 is assigned to **TestHarness** as
 Astral Charm. Connect as MomodoraTest and start a throwaway save before entering the
-pickup room. Gameplay checks and inventory sync start automatically. Wait until the pickup dialogue closes. The client should
+pickup room. Gameplay checks and inventory sync start automatically. Wait for the
+client to be ready before touching the Bellflower. The native pickup message
+should show **Got (Progression) Astral Charm for TestHarness**. After the pickup
+dialogue closes, the client should
 report one server acknowledgment, the harness should receive Astral Charm,
 and the received pickup should not leave native Bellflower charges behind.
 
