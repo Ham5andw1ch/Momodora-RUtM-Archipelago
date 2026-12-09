@@ -108,7 +108,10 @@ memory bridge to use in-game shop names.
 With inventory sync enabled, native field pickup messages show the scouted
 reward once the client has loaded it for the current room. Expect text such
 as **Got (Progression) Astral Charm for TestHarness**. Local rewards omit the
-recipient. Regular pickup popups with a mapped sprite show the local item's icon
+recipient. A confirmed pickup that reappears in a reloaded save shows
+**Location Already Checked** and uses the Archipelago logo when its native
+sprite is mapped.
+Regular pickup popups with a mapped sprite show the local item's icon
 or the Archipelago logo for a reward sent to another slot. The Archipelago logo
 requires the matching startup proxy. Randomized Vitality Fragment popups omit the vanilla HP increase
 line. The original text appears if the pickup has no mapped dialogue
@@ -151,6 +154,8 @@ appears when Momodora Client attaches to the game through the local bridge.
 Both status messages stay enabled when item toasts are turned off.
 
 Momodora Client shows newly received items and server-acknowledged checks.
+Local pickup rewards use native dialogue, so the duplicate **Found** toast
+is temporarily disabled.
 Item names follow the Archipelago client palette for progression, useful, trap,
 and filler items. Player names follow the same palette for your slot, shared
 slots that include you, and other players.

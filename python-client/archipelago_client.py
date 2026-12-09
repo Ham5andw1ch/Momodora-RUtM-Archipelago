@@ -15,6 +15,7 @@ from .toasts import send_toast
 
 logger = logging.getLogger("Client")
 LIVE_MAP_ENABLED = True
+FOUND_TOAST_ENABLED = False  # Native pickup dialogue shows the local reward.
 
 
 ITEM_NAMES = {item.code: name for name, item in get_all_items().items()}
@@ -152,7 +153,8 @@ class MomodoraContext(CommonContext):
             if self.slot_concerns_self(placement.player):
                 if self.inventory_watcher and self.toasts_enabled and self.base_offset is not None:
                     self.inventory_watcher.note_deliveries([placement.item - self.base_offset])
-                self.show_toast("Found ", item)
+                if FOUND_TOAST_ENABLED:
+                    self.show_toast("Found ", item)
             else:
                 self.show_toast("Sent ", item, (" to ", None), self.toast_player(placement.player))
         else:

@@ -360,15 +360,21 @@ class Gameplay:
         entries = []
         if sample is not None:
             for source in sorted(sample.room_sources - sample.sources):
-                if self.ctx.base_offset + source not in self.ctx.missing_locations:
-                    continue
-                placement = self.placement_label(source)
-                if placement:
+                location = self.ctx.base_offset + source
+                if location in self.ctx.checked_locations:
+                    text, icon = "Location Already Checked", -1
+                elif location in self.ctx.missing_locations:
+                    placement = self.placement_label(source)
+                    if placement is None:
+                        continue
                     _, label = placement
-                    encoded = b64encode(native_text(f"Got {label}", SHOP_DESCRIPTION_BYTES)).decode("ascii")
-                    reward = self.ctx.locations_info[self.ctx.base_offset + source]
+                    text = f"Got {label}"
+                    reward = self.ctx.locations_info[location]
                     icon = reward.item - self.ctx.base_offset if reward.player == self.ctx.slot else -1
-                    entries.append(f"{source}:{icon}:{encoded}")
+                else:
+                    continue
+                encoded = b64encode(native_text(text, SHOP_DESCRIPTION_BYTES)).decode("ascii")
+                entries.append(f"{source}:{icon}:{encoded}")
         room = sample.room if sample is not None else -1
         if not entries and self.pickup_label_room in (None, room):
             return

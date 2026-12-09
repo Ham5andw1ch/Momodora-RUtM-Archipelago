@@ -165,6 +165,9 @@ clears its labels after leaving those rooms, disconnecting, or pausing sync.
 The same request sends each reward's native item ID for a local placement or
 `-1` for a foreign placement so regular pickup popups can show its icon.
 
+Server-confirmed sources that appear uncollected in the loaded save use a
+checked-location label and the Archipelago icon without requiring scout data.
+
 Pickup text bridge errors are reported independently of location checks.
 
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.

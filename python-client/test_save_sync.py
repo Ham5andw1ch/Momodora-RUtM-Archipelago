@@ -81,6 +81,21 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.poll()
         self.game.request.assert_any_await("pickup-labels -1")
 
+    async def test_confirmed_pickup_reloads_with_checked_label_and_archipelago_icon(self):
+        self.ctx.checked_locations.add(100)
+        self.ctx.missing_locations.remove(100)
+        self.ctx.locations_info.pop(100)
+
+        await self.poll()
+        request = next(call.args[0] for call in self.game.request.await_args_list
+                       if call.args[0].startswith("pickup-labels "))
+        source, icon, encoded = request.split()[2].split(":")
+        self.assertEqual((source, icon), ("0", "-1"))
+        self.assertEqual(b64decode(encoded).decode(), "Location Already Checked")
+
+        await self.poll(sources="0")
+        self.ctx.send_msgs.assert_not_awaited()
+
     async def test_native_pickup_text_stays_loaded_until_room_exit(self):
         await self.poll(room=39, room_sources="39")
         self.ctx.missing_locations.add(139)
