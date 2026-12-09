@@ -41,8 +41,15 @@ embedded from [VERSION](../VERSION). The host echoes its greeting on success
 and closes the connection on mismatch, before attaching to the game or
 processing commands. It attaches lazily when the first request arrives, reuses the attachment while the process is alive, and releases it when the client disconnects. Writes require `--write` and a loaded save; the code rechecks expected values and game state before applying multi-field changes.
 
-The `pickup-labels ROOM [SOURCE:LABEL ...]` request accepts base64-encoded
-UTF-8 labels up to 239 bytes. The writable Steam 1.07 bridge preloads native
+The `pickup-labels ROOM [SOURCE:ICON:LABEL ...]` request accepts base64-encoded
+UTF-8 labels up to 239 bytes. The icon is the local Momodora item ID,
+or `-1` for a reward sent to another slot. On regular pickups, the bridge
+temporarily replaces the native dialogue sprite frame with the reward frame.
+The startup proxy installs the Archipelago icon in unused inventory frame 33
+after identifying the Steam 1.07 texture atlas. Foreign pickups keep their
+native icon if the proxy cannot install the replacement. Pickups with no native
+sprite display or with a shared native frame value keep their existing
+presentation. A local Vitality Fragment reward uses the shared fragment icon. The writable Steam 1.07 bridge preloads native
 pickup dialogue through the upstream source-to-string map and checks each
 English dialogue key against the loaded language table before writing. It replaces a
 GameMaker string reference only when one uncollected source in the current

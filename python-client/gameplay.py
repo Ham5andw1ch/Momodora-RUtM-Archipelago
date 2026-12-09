@@ -366,7 +366,9 @@ class Gameplay:
                 if placement:
                     _, label = placement
                     encoded = b64encode(native_text(f"Got {label}", SHOP_DESCRIPTION_BYTES)).decode("ascii")
-                    entries.append(f"{source}:{encoded}")
+                    reward = self.ctx.locations_info[self.ctx.base_offset + source]
+                    icon = reward.item - self.ctx.base_offset if reward.player == self.ctx.slot else -1
+                    entries.append(f"{source}:{icon}:{encoded}")
         room = sample.room if sample is not None else -1
         if not entries and self.pickup_label_room in (None, room):
             return

@@ -73,8 +73,8 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         request = next(call.args[0] for call in self.game.request.await_args_list
                        if call.args[0].startswith("pickup-labels "))
         command, room, entry = request.split()
-        source, encoded = entry.split(":")
-        self.assertEqual((command, room, source), ("pickup-labels", "25", "0"))
+        source, icon, encoded = entry.split(":")
+        self.assertEqual((command, room, source, icon), ("pickup-labels", "25", "0", "-1"))
         self.assertEqual(b64decode(encoded).decode(), "Got (Progression) Astral Charm for TestHarness")
 
         self.ctx.sync_inventory = False
@@ -87,6 +87,9 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.locations_info[139] = SimpleNamespace(item=105, player=1, flags=1)
         await self.poll(room=39, room_sources="39")
         self.assertEqual(self.watcher.pickup_label_room, 39)
+        request = next(call.args[0] for call in self.game.request.await_args_list
+                       if call.args[0].startswith("pickup-labels "))
+        self.assertEqual(request.split()[2].split(":")[:2], ["39", "5"])
 
         self.game.request.reset_mock()
         await self.poll(room=39, room_sources="39", sources="39")

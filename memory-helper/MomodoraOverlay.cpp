@@ -19,6 +19,50 @@ extern "C" void StartOverlayListener();
 
 namespace {
 
+FARPROC OriginalExport(const char *name);
+
+#include "ArchipelagoIcon.h"
+
+void InstallPickupIcon(const void *data, UINT size, IDirect3DTexture9 *texture)
+{
+    constexpr UINT AtlasPngSize = 59526;
+    if (!data || !texture || size < AtlasPngSize)
+        return;
+
+    const auto *bytes = static_cast<const unsigned char *>(data);
+    if (std::memcmp(bytes + 16, "\x00\x00\x02\x00\x00\x00\x02\x00", 8) != 0)
+        return;
+
+    // Fingerprint the original Steam 1.07 PNG before touching a texture.
+    DWORD hash = 2166136261u;
+    for (UINT i = 0; i < AtlasPngSize; ++i)
+        hash = (hash ^ bytes[i]) * 16777619u;
+    if (hash != 0xa8aecaa5u)
+        return;
+
+    IDirect3DSurface9 *surface = nullptr;
+    if (FAILED(texture->GetSurfaceLevel(0, &surface)))
+        return;
+    using LoadSurface = HRESULT (WINAPI *)(IDirect3DSurface9 *, const PALETTEENTRY *,
+        const RECT *, const void *, D3DFORMAT, UINT, const PALETTEENTRY *, const RECT *, DWORD, D3DCOLOR);
+    auto load = reinterpret_cast<LoadSurface>(OriginalExport("D3DXLoadSurfaceFromMemory"));
+    const RECT source = {0, 0, 22, 13};
+    const RECT target = {102, 66, 124, 79};
+    const HRESULT result = load ? load(surface, nullptr, &target, ArchipelagoIconPixels,
+        D3DFMT_A8R8G8B8, sizeof(ArchipelagoIconPixels[0]), nullptr, &source, 1, 0) : E_FAIL;
+    surface->Release();
+    if (FAILED(result))
+        return;
+
+    static HANDLE ready = nullptr;
+    if (!ready)
+    {
+        wchar_t name[64];
+        wsprintfW(name, L"Local\\MomodoraPickupIcon-%lu", GetCurrentProcessId());
+        ready = CreateEventW(nullptr, TRUE, TRUE, name);
+    }
+}
+
 constexpr unsigned short ToastPort = 43808;
 constexpr ULONGLONG LifetimeMs = 3500;
 constexpr ULONGLONG FadeMs = 750;
@@ -317,6 +361,10 @@ extern "C" HRESULT WINAPI OverlayTextureFromMemory(IDirect3DDevice9 *device,
     const HRESULT result = function(device, data, size, width, height, levels, usage,
         format, pool, filter, mipFilter, colorKey, info, palette, texture);
     if (SUCCEEDED(result))
+    {
+        if (texture)
+            InstallPickupIcon(data, size, *texture);
         EnableOverlay(device);
+    }
     return result;
 }
