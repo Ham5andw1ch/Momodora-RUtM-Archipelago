@@ -6,6 +6,9 @@ const followPlayer = document.querySelector("#follow-player");
 const viewport = document.querySelector(".map-scroll");
 const markers = document.querySelector("#markers");
 const list = document.querySelector("#checks");
+const checksPanel = list.closest("details");
+const playerPanel = document.querySelector(".player-panel");
+const portrait = matchMedia("(orientation: portrait)");
 const regionFilter = document.querySelector("#region");
 const showCollected = document.querySelector("#show-collected");
 const showOutOfLogic = document.querySelector("#show-out-of-logic");
@@ -81,9 +84,11 @@ function roomVisible(room) {
   return showWholeMap.checked || visitedRooms.has(Number(room));
 }
 
-function renderExploration() {
+function renderExploration(currentGroup) {
   for (const piece of mapPieces.children) {
-    togglePiece(piece, !roomVisible(piece.dataset.room));
+    const isCurrent = currentGroup !== undefined && topology.tiles.get(piece.dataset.tile).group === currentGroup;
+    togglePiece(piece, !isCurrent && !roomVisible(piece.dataset.room));
+    piece.classList.toggle("is-current", isCurrent);
   }
 }
 
@@ -109,7 +114,7 @@ function setZoom(value, center = true) {
 
 function playerGroup() {
   const room = snapshot?.current_room;
-  if (!Number.isInteger(room) || !topology || !roomPieces[room]) return;
+  if (snapshot?.status === "disconnected" || !Number.isInteger(room) || !topology || !roomPieces[room]) return;
   return topology.tiles.get(roomPieces[room].join(","))?.group;
 }
 
@@ -128,13 +133,23 @@ function updateFollowPlayer() {
 
 followPlayer.addEventListener("change", updateFollowPlayer);
 
+function updatePanelLayout() {
+  playerPanel.open = checksPanel.open = !portrait.matches;
+}
+
+portrait.addEventListener("change", updatePanelLayout);
+updatePanelLayout();
+
 function selectCheck(check, fromMap) {
   selected = check.id;
   renderChecks();
   if (fromMap) {
     const row = rows.get(selected);
-    row?.focus({preventScroll: true});
-    if (row) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 3;
+    if (row) {
+      checksPanel.open = true;
+      row.focus({preventScroll: true});
+      list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 3;
+    }
   } else {
     const dot = dots.get(selected)?.values().next().value;
     if (dot) {
@@ -258,13 +273,13 @@ function renderPlayer() {
 function render() {
   const {status, current_room: room} = snapshot ?? {status: "disconnected"};
   renderPlayer();
-  renderExploration();
+  renderExploration(playerGroup());
   const currentRoom = document.querySelector("#current-room");
   currentRoom.hidden = !showRoomNumbers.checked || status === "disconnected";
   currentRoom.textContent = Number.isInteger(room) ? `Current Room: ${room}` : "Current Room: Unavailable";
   document.querySelector("#filters").hidden = status === "disconnected";
   if (status === "disconnected") {
-    connection.textContent = "Connect the Momodora client to an Archipelago slot.";
+    connection.textContent = "Connect the Momodora RUtM Client to an Archipelago slot.";
   } else {
     connection.textContent = snapshot.preview ? "Preview · sample data"
       : status === "syncing" ? "Syncing slot inventory…" : "Connected to Archipelago";
@@ -300,7 +315,9 @@ async function refresh() {
     lastSnapshot = fingerprint;
   } catch {
     connection.textContent = "Map updates unavailable. Retrying…";
+    if (snapshot) snapshot = {...snapshot, current_room: null};
     followedGroup = undefined;
+    renderExploration();
     document.querySelector("#current-room").hidden = true;
     lastSnapshot = undefined;
   } finally {

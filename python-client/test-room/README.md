@@ -1,6 +1,6 @@
 # Disposable Momodora test room
 
-`MomodoraTest` is the slot to play in the real Momodora client. `TestHarness`
+`MomodoraTest` is the slot to play in the real Momodora RUtM Client. `TestHarness`
 is a second Momodora slot driven by `test_slot.py`. The fixture uses item
 plando to send fixed items from TestHarness to MomodoraTest.
 
@@ -52,7 +52,7 @@ Each command prints JSON. For other rooms, pass `--address` and `--slot`
 before the subcommand and use location IDs or full names. Repeating a check
 returns its acknowledged state without sending it a second time.
 
-For a live delivery test, connect Momodora Client before running the check
+For a live delivery test, connect Momodora RUtM Client before running the check
 commands. For catch-up, send the checks while that client is disconnected,
 then connect. Inventory sync starts automatically. To test save persistence,
 compare `/received` and `/game` before and after saving at a bell and reloading.

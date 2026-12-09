@@ -11,7 +11,7 @@ Use the Steam build of Momodora: Reverie Under the Moonlight **1.07** and extrac
 
 ## Play
 
-Start Momodora. The proxy starts the bridge automatically. Open **Momodora Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
+Start Momodora. The proxy starts the bridge automatically. Open **Momodora RUtM Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
 
 Open **Details** in the client to see the save and inventory sync state, bridge build, and diagnostics. If you started the bridge manually and it says it is read-only, restart it with `--write`.
 

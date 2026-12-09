@@ -51,7 +51,7 @@ class Room:
             self.update_players(packet)
             print("Connected. /help lists commands.")
             if self.world_settings.get("save_sync"):
-                print("Use Momodora Client in the Archipelago Launcher to play with Save Sync.")
+                print("Use Momodora RUtM Client in the Archipelago Launcher to play with Save Sync.")
             self.history_probe = "momo4_history_" + uuid.uuid4().hex
             if self.munny:
                 self.munny.active = False

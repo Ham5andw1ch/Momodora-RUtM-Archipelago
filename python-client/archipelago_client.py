@@ -162,7 +162,7 @@ class MomodoraContext(CommonContext):
             self.show_toast(f"Checked {name}")
 
     def toast_attached(self):
-        self.show_toast("Momodora Client connected to the game", force=True)
+        self.show_toast("Momodora RUtM Client connected to the game", force=True)
 
     def toast_restored(self, names):
         if len(names) > 3:
@@ -522,7 +522,7 @@ class MomodoraContext(CommonContext):
         from kivymd.uix.label import MDLabel
 
         class MomodoraManager(GameManager):
-            base_title = "Archipelago Momodora Client"
+            base_title = "Archipelago Momodora RUtM Client"
 
             def build(self):
                 root = super().build()
@@ -617,6 +617,6 @@ async def main(args):
 
 
 def run(*args):
-    parser = get_base_parser(description="Momodora 1.07 Archipelago Client")
+    parser = get_base_parser(description="Momodora RUtM 1.07 Archipelago Client")
     parser.add_argument("--name", help="Slot name")
     asyncio.run(main(parser.parse_args(args)))

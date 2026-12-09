@@ -177,7 +177,7 @@ class ProgressMap:
         from aiohttp import web
 
         if request.headers.getall("Host", []) != [self.url.removeprefix("http://")]:
-            raise web.HTTPForbidden(text="Open the map from the Momodora client.")
+            raise web.HTTPForbidden(text="Open the map from the Momodora RUtM Client.")
 
     @staticmethod
     def palette_path():

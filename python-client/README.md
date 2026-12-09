@@ -150,10 +150,10 @@ Archipelago Launcher. Keep the original graphics DLL under its existing backup
 name.
 
 At startup, the overlay displays the mod name and version. A second toast
-appears when Momodora Client attaches to the game through the local bridge.
+appears when Momodora RUtM Client attaches to the game through the local bridge.
 Both status messages stay enabled when item toasts are turned off.
 
-Momodora Client shows newly received items and server-acknowledged checks.
+Momodora RUtM Client shows newly received items and server-acknowledged checks.
 Local pickup rewards use native dialogue, so the duplicate **Found** toast
 is temporarily disabled.
 Item names follow the Archipelago client palette for progression, useful, trap,
@@ -170,10 +170,15 @@ the game's loopback endpoint at `127.0.0.1:43808`.
 
 ## Momodora RUtM AP Tracker
 
-Use **Open Map** in the launcher or type `/map`. The left panel shows your
+Use **Open Map** in the launcher or type `/map`. In portrait orientation, the
+map appears above the collapsed **Player info** and **Item checks** panels.
+Select a panel heading to expand it, or select a map pin to open **Item checks**
+at the selected check. The player panel shows your
 slot and seed under **Slot:** and **Seed:**, cleared checks out of the slot total under **Checks:**, the percentage of mapped
 rooms visited under **Map Explored:**, and the inventory received from Archipelago. The map starts with rooms
-you’ve visited and checks located in those rooms. **Fit map**, **−**, and **+** float in the
+you’ve visited and checks located in those rooms. Your current room gently
+pulses when its location is available. With reduced motion enabled, it has a
+steady highlight. **Fit map**, **−**, and **+** float in the
 upper-right corner of the map. The page’s top-right **Settings** menu contains check and area colors, and
 the legend sits below the map. Adjust colors in **Settings** to preview them,
 then choose **Save colors** or **Restore defaults**. Enable **Show Room

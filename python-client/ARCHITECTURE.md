@@ -212,6 +212,8 @@ origin on the 4960 × 2480 map. The browser centers each check cluster on its
 assigned piece, or places it above the gold save-bell square when one is present.
 The Karst City Bellflower pin (source 2) uses live room 64 at `(2736, 1128)`.
 The bridge accepts both room 64 and room 70 for pickup flag attribution.
+In Sacred Ordalia Grove, room 35 is directly east of room 34, and room 39
+is directly west of the upper tile of room 36.
 The Dull Pearl shop in room 160 shares its map piece with a save bell.
 On the tracker, Whiteleaf Memorial Park Ivory Bug 2 is in room
 156 and Ivory Bug 3 is in room 155. In Royal Pinacotheca, the first and third

@@ -11,7 +11,7 @@
 <body>
 <main>
   <header>
-    <div><h1>Momodora RUtM AP Tracker</h1><p id="connection" role="status">Connecting to the Momodora client…</p></div>
+    <div><h1>Momodora RUtM AP Tracker</h1><p id="connection" role="status">Connecting to the Momodora RUtM Client…</p></div>
     <details id="settings" class="settings">
       <summary aria-label="Settings" title="Settings">☰</summary>
       <div class="settings-panel">
@@ -40,19 +40,6 @@
     </details>
   </header>
   <div class="layout">
-    <aside class="player-panel" aria-label="Player">
-      <dl class="player-stats">
-        <div><dt>Slot:</dt><dd id="slot-name">—</dd></div>
-        <div><dt>Seed:</dt><dd id="seed-name">—</dd></div>
-        <div><dt>Checks:</dt><dd id="check-count">—</dd></div>
-        <div><dt>Map Explored:</dt><dd id="map-percent">—</dd></div>
-      </dl>
-      <section aria-labelledby="inventory-title">
-        <h2 id="inventory-title">Inventory</h2>
-        <p id="inventory-status">Connect to a slot.</p>
-        <ul id="player-inventory" class="inventory-list"></ul>
-      </section>
-    </aside>
     <section class="map-panel" aria-label="Room map">
       <div class="map-controls">
         <label><input id="show-whole-map" type="checkbox"> Show whole map</label>
@@ -80,7 +67,22 @@
         <span class="bell">Save bell</span>
       </div>
     </section>
-    <section class="checks" aria-labelledby="checks-title">
+    <details class="player-panel" open>
+      <summary class="panel-summary">Player info</summary>
+      <dl class="player-stats">
+        <div><dt>Slot:</dt><dd id="slot-name">—</dd></div>
+        <div><dt>Seed:</dt><dd id="seed-name">—</dd></div>
+        <div><dt>Checks:</dt><dd id="check-count">—</dd></div>
+        <div><dt>Map Explored:</dt><dd id="map-percent">—</dd></div>
+      </dl>
+      <section aria-labelledby="inventory-title">
+        <h2 id="inventory-title">Inventory</h2>
+        <p id="inventory-status">Connect to a slot.</p>
+        <ul id="player-inventory" class="inventory-list"></ul>
+      </section>
+    </details>
+    <details class="checks" open>
+      <summary class="panel-summary">Item checks</summary>
       <h2 id="checks-title">Item checks</h2>
       <div class="filters" id="filters" hidden>
         <label>Region <select id="region"><option value="">All regions</option></select></label>
@@ -90,7 +92,7 @@
         </div>
       </div>
       <ul id="checks"></ul>
-    </section>
+    </details>
   </div>
 </main>
 </body>
