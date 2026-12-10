@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 CLIENT = Path(__file__).resolve().parent
 PROJECT = CLIENT.parent
 WORLD = PROJECT / "apworld" / "momo4"
+INSTALL_GUIDE = PROJECT / "docs" / "INSTALL.md"
 HOST_NAME = "Momodora.MemoryHost.exe"
 CLIENT_MODULES = (
     "archipelago_client.py", "bridge.py", "commands.py", "constants.py", "diagnostics.py",
@@ -31,7 +32,7 @@ def write_apworld(output, host):
     sources.extend((CLIENT / name, name) for name in CLIENT_MODULES)
     sources.extend((CLIENT / "tracker_web" / name, f"tracker_web/{name}") for name in TRACKER_ASSETS)
     sources.extend([
-        (CLIENT / "INSTALL.md", "docs/setup_en.md"),
+        (INSTALL_GUIDE, "docs/setup_en.md"),
         (PROJECT / "LICENSE", "PROJECT-LICENSE"),
         (PROJECT / "VERSION", "VERSION"),
         (host, HOST_NAME),
@@ -56,7 +57,7 @@ def write_release(output, apworld, host, loader):
         archive.write(apworld, "momo4.apworld")
         archive.write(host, f"MomodoraBridge/{HOST_NAME}")
         archive.write(loader, "d3dx9_43.dll")
-        archive.write(CLIENT / "INSTALL.md", "README.md")
+        archive.write(INSTALL_GUIDE, "README.md")
         archive.write(PROJECT / "LICENSE", "LICENSE")
 
 

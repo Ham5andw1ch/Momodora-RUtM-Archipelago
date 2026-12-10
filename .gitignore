@@ -12,6 +12,6 @@ memory-helper/out/
 python-client/test-room/AP_*.zip
 memory-helper/.build/
 
-/AGENTS.local.md
+/agent-notes/AGENTS.local.md
 
 /python-client/*.zip

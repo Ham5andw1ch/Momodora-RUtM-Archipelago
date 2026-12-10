@@ -4,7 +4,7 @@ Momodora RUtM Archipelago connects Momodora: Reverie Under the Moonlight **1.07*
 
 ## Play
 
-Install the `momo4.apworld` file from the release ZIP with **Install APWorld** in the Archipelago Launcher, then restart the Launcher. Install the proxy and bridge beside the game executable as described in the [installation guide](python-client/INSTALL.md). For client commands, sync behavior, and troubleshooting, see the [Python client guide](python-client/README.md).
+Install the `momo4.apworld` file from the release ZIP with **Install APWorld** in the Archipelago Launcher, then restart the Launcher. Install the proxy and bridge beside the game executable as described in the [installation guide](INSTALL.md). For client commands, sync behavior, and troubleshooting, see the [Python client guide](CLIENT.md).
 
 ## Build
 
@@ -18,7 +18,7 @@ Build from the repository root:
 build.bat
 ```
 
-The build requires Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 C/C++ toolchain on `PATH`. It downloads and verifies Dear ImGui on the first build, so network access is required. The Momodora APWorld source lives in [apworld/momo4](apworld/momo4) and builds from this repository alone. Use `--release-output PATH` to change the release ZIP path.
+The build requires Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 C/C++ toolchain on `PATH`. It downloads and verifies Dear ImGui on the first build, so network access is required. The Momodora APWorld source lives in [apworld/momo4](../apworld/momo4) and builds from this repository alone. Use `--release-output PATH` to change the release ZIP path.
 
 The build produces:
 
@@ -41,11 +41,11 @@ python3 -m unittest discover -s python-client -p 'test_*.py'
 ## Project guides
 
 - [Codebase map](CODEBASE.md): runtime flow, contracts, and source map.
-- [Memory helper](memory-helper/README.md): process memory, bridge protocol, native proxy, and build details.
-- [Python client](python-client/README.md): installation, operation, safety, and diagnostics.
-- [Client architecture](python-client/ARCHITECTURE.md): client responsibilities, data flow, and tests.
-- [Test room](python-client/test-room/README.md): disposable-room setup and end-to-end procedures.
+- [Memory helper](MEMORY-BRIDGE.md): process memory, bridge protocol, native proxy, and build details.
+- [Python client](CLIENT.md): installation, operation, safety, and diagnostics.
+- [Client architecture](ARCHITECTURE.md): client responsibilities, data flow, and tests.
+- [Test room](TEST-ROOM.md): disposable-room setup and end-to-end procedures.
 
 ## License
 
-The root [LICENSE](LICENSE) contains the project’s MIT license, Dear ImGui’s license, and tracker credits. The [APWorld license](apworld/momo4/LICENSE) preserves Ordinary Magician’s original MIT notice and describes this distribution’s changes. Both files ship inside `momo4.apworld`.
+The root [LICENSE](../LICENSE) contains the project’s MIT license, Dear ImGui’s license, and tracker credits. The [APWorld license](../apworld/momo4/LICENSE) preserves Ordinary Magician’s original MIT notice and describes this distribution’s changes. Both files ship inside `momo4.apworld`.

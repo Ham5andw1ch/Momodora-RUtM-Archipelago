@@ -144,27 +144,27 @@ files to `memory-helper/out/`, and the release ZIP to `out/MomodoraAP.zip`.
 
 | File | Responsibility |
 | --- | --- |
-| [archipelago_client.py](archipelago_client.py) | Launcher room context, history, watcher startup/shutdown, and toast routing |
-| [commands.py](commands.py) | Launcher `/map`, `/game`, `/toast`, `/shops`, `/gameplay_sync`, and `/verbose` command handling |
-| [bridge.py](bridge.py) | TCP framing, release handshake, connection lifetime, and bridge protocol errors |
-| [constants.py](constants.py) | Shared game name, bridge protocol, release version, and item-pool boundaries |
-| [inventory.py](inventory.py) | History-gated inventory reconciliation and the periodic inventory watcher |
-| [munny.py](munny.py) | Team-and-slot Munny balance state, acknowledgements, retries, and Save Sync sealing |
-| [item_policy.py](item_policy.py) | Managed item membership under the room's Hard Mode, Bug, and Vitality settings |
-| [diagnostics.py](diagnostics.py) | User-facing game status and the rotating inventory audit log |
-| [game.py](game.py) | Compatibility facade for older imports; new code should use the ownership modules directly |
-| [gameplay.py](gameplay.py) | Optional pickup/shop/death/goal event handling and gameplay polling |
-| [game_snapshot.py](game_snapshot.py) | Typed decoding of compact bridge gameplay observations |
-| [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
-| [client.py](client.py) | Optional terminal room client, console commands, and local inventory status/sync; watcher reports are opt-in via `/verbose` |
+| [archipelago_client.py](../python-client/archipelago_client.py) | Launcher room context, history, watcher startup/shutdown, and toast routing |
+| [commands.py](../python-client/commands.py) | Launcher `/map`, `/game`, `/toast`, `/shops`, `/gameplay_sync`, and `/verbose` command handling |
+| [bridge.py](../python-client/bridge.py) | TCP framing, release handshake, connection lifetime, and bridge protocol errors |
+| [constants.py](../python-client/constants.py) | Shared game name, bridge protocol, release version, and item-pool boundaries |
+| [inventory.py](../python-client/inventory.py) | History-gated inventory reconciliation and the periodic inventory watcher |
+| [munny.py](../python-client/munny.py) | Team-and-slot Munny balance state, acknowledgements, retries, and Save Sync sealing |
+| [item_policy.py](../python-client/item_policy.py) | Managed item membership under the room's Hard Mode, Bug, and Vitality settings |
+| [diagnostics.py](../python-client/diagnostics.py) | User-facing game status and the rotating inventory audit log |
+| [game.py](../python-client/game.py) | Compatibility facade for older imports; new code should use the ownership modules directly |
+| [gameplay.py](../python-client/gameplay.py) | Optional pickup/shop/death/goal event handling and gameplay polling |
+| [game_snapshot.py](../python-client/game_snapshot.py) | Typed decoding of compact bridge gameplay observations |
+| [toasts.py](../python-client/toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
+| [client.py](../python-client/client.py) | Optional terminal room client, console commands, and local inventory status/sync; watcher reports are opt-in via `/verbose` |
 | [launcher_entry.py](../apworld/momo4/launcher_entry.py) | Launcher component registered by the local world |
-| [build_apworld.py](build_apworld.py) | Packages local world rules, client modules, and native build outputs without rewriting source |
-| [test_game.py](test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
-| [test_build_apworld.py](test_build_apworld.py) | Verbatim world packaging and release archive consistency |
-| [test_client.py](test_client.py) | Standalone terminal client's default-quiet watcher reports and `/verbose` command |
-| [test_slot.py](test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
-| [test_toasts.py](test_toasts.py) | Toast datagram bounds and loopback behavior |
-| [test-room/README.md](test-room/README.md) | Room setup and end-to-end fixture procedure |
+| [build_apworld.py](../python-client/build_apworld.py) | Packages local world rules, client modules, and native build outputs without rewriting source |
+| [test_game.py](../python-client/test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
+| [test_build_apworld.py](../python-client/test_build_apworld.py) | Verbatim world packaging and release archive consistency |
+| [test_client.py](../python-client/test_client.py) | Standalone terminal client's default-quiet watcher reports and `/verbose` command |
+| [test_slot.py](../python-client/test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
+| [test_toasts.py](../python-client/test_toasts.py) | Toast datagram bounds and loopback behavior |
+| [Test room guide](TEST-ROOM.md) | Room setup and end-to-end fixture procedure |
 
 For a first pass through the Launcher client, read
 `MomodoraContext.on_package`, `Gameplay.poll`, and `GameWatcher.poll` in that
@@ -187,7 +187,7 @@ when item toasts are turned off.
 
 ## Tests
 
-Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in `test-room/README.md`.
+Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in [the fixture guide](TEST-ROOM.md).
 
 ## Launcher status and release bundle
 
@@ -227,7 +227,7 @@ and Archipelago position publishing. The local `tracker_web/preview.py`
 server serves the current source assets and sample state without caching.
 It uses no Archipelago or game connection and holds palette changes in memory.
 
-[tracker.py](tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
+[tracker.py](../python-client/tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
 on an ephemeral loopback port. The browser polls once per second. The server
 starts on demand from the client and closes on client shutdown. The map
 requires the exact loopback host and sends no room credentials to the browser.
@@ -256,7 +256,7 @@ The packaged APWorld assigns Vitality Fragment - Whiteleaf Memorial Park
 sliver. The boulder in room 164 separates that pickup from the rest of the park;
 the second Lubella fight clears the boulder for access to the rest.
 The browser joins the snapshot's AP source
-indices to [rooms.json](tracker_web/rooms.json). Its source table assigns each
+indices to [rooms.json](../python-client/tracker_web/rooms.json). Its source table assigns each
 mapped check to a Momodora 1.07 room ID or a list of merchant room IDs for
 shared shop stock. Linked pins use the same location ID for selection,
 collection status, and progress counts. The room table gives each room's piece
@@ -274,7 +274,7 @@ Ivory Bug 2 is on the western piece (room 214) and Ivory Bug 3 is one piece
 east (room 213).
 The APWorld bundles the coordinate
 table with all 241 room shapes mapped, UI assets, [license and tracker credits](../LICENSE), and
-[`map-pieces.json`](tracker_web/map-pieces.json). Each occupied 64 × 64 grid
+[`map-pieces.json`](../python-client/tracker_web/map-pieces.json). Each occupied 64 × 64 grid
 piece stores its origin and a list of colored rectangles. The browser draws
 each piece as an SVG group and uses the room topology for area colors and
 map navigation. Tile visibility remains available to future live exploration
@@ -299,7 +299,7 @@ survive the tracker opening on a new port.
 
 ### Room shapes, areas, and temporary mapping tools
 
-[map-topology.js](tracker_web/map-topology.js) reads the artwork at its
+[map-topology.js](../python-client/tracker_web/map-topology.js) reads the artwork at its
 native 8 × 8 sample grid per tile. Matching wide openings join tiles into
 room shapes. Matching narrow openings between gray doorposts connect two
 rooms, and closed or mismatched edges are treated as walls. Each room keeps

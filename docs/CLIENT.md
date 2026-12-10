@@ -2,7 +2,7 @@
 
 The Launcher client runs natively on Linux and Windows. The C# Memory Bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
 
-For the project overview and root build instructions, see the repository [README](../README.md). For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md) and the [codebase map](../CODEBASE.md).
+For the project overview and root build instructions, see the repository [README](README.md). For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md) and the [codebase map](CODEBASE.md).
 
 ## Installation
 

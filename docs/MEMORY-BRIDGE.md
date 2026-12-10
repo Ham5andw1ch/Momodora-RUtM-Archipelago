@@ -2,7 +2,7 @@
 
 This folder owns the Windows-process boundary for Momodora 1.07, plus the optional native startup proxy and Direct3D 9 toast overlay. Keep game-specific offsets and layouts here; the Python client should only speak the bridge protocol.
 
-The repository-root [README](../README.md) is the project entry point. The root [LICENSE](../LICENSE) contains both the project’s MIT license and Dear ImGui’s full notice.
+The project [README](README.md) is the project entry point. The root [LICENSE](../LICENSE) contains both the project’s MIT license and Dear ImGui’s full notice.
 
 Inventory reconciliation uses the loaded save's Eri trade flag (source 29)
 to keep a spent Hazel Badge consumed. The bridge trims a previously restored
@@ -138,18 +138,18 @@ transition the Launcher leaves the listening host idle.
 
 | File | Responsibility |
 | --- | --- |
-| [MemoryHost.cs](MemoryHost.cs) | CLI flags, parent-process lifetime, TCP session framing, command dispatch, and audit log |
-| [GameMemory.cs](GameMemory.cs) | 1.07 process attachment, state observations, inventory trim/reconcile, and low-level process memory access |
-| [Sources107.cs](Sources107.cs) | 83 source IDs mapped to 1.07 field offsets, shop status, and room membership |
-| [MomodoraLoader.c](MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
-| [MomodoraLoader.def](MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
-| [MomodoraOverlay.cpp](MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
-| [GameMemory.Shops.cs](GameMemory.Shops.cs) | Shop stock, temporary tokens, and purchase receipts |
-| [GameMemory.PickupLabels.cs](GameMemory.PickupLabels.cs) | Room-scoped pickup text and sprite overrides, including restoration of the original values |
-| [GameMemory.LabelBuffers.cs](GameMemory.LabelBuffers.cs) | Process-lifetime GameMaker text buffers shared by shops and pickups |
-| [build.sh](build.sh) | Runs the shared build script in host-only mode |
-| [build_artifacts.py](build_artifacts.py) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay on Linux and Windows |
-| [build-loader.sh](build-loader.sh) | Linux compatibility wrapper for the full artifact build |
+| [MemoryHost.cs](../memory-helper/MemoryHost.cs) | CLI flags, parent-process lifetime, TCP session framing, command dispatch, and audit log |
+| [GameMemory.cs](../memory-helper/GameMemory.cs) | 1.07 process attachment, state observations, inventory trim/reconcile, and low-level process memory access |
+| [Sources107.cs](../memory-helper/Sources107.cs) | 83 source IDs mapped to 1.07 field offsets, shop status, and room membership |
+| [MomodoraLoader.c](../memory-helper/MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
+| [MomodoraLoader.def](../memory-helper/MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
+| [MomodoraOverlay.cpp](../memory-helper/MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
+| [GameMemory.Shops.cs](../memory-helper/GameMemory.Shops.cs) | Shop stock, temporary tokens, and purchase receipts |
+| [GameMemory.PickupLabels.cs](../memory-helper/GameMemory.PickupLabels.cs) | Room-scoped pickup text and sprite overrides, including restoration of the original values |
+| [GameMemory.LabelBuffers.cs](../memory-helper/GameMemory.LabelBuffers.cs) | Process-lifetime GameMaker text buffers shared by shops and pickups |
+| [build.sh](../memory-helper/build.sh) | Runs the shared build script in host-only mode |
+| [build_artifacts.py](../memory-helper/build_artifacts.py) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay on Linux and Windows |
+| [build-loader.sh](../memory-helper/build-loader.sh) | Linux compatibility wrapper for the full artifact build |
 
 The native source comments describe when a request is safe to apply. Follow
 the staged inventory diff through its final pointer and byte checks before
@@ -245,7 +245,7 @@ From the repository root, run `./build.sh` on Linux or `build.bat` on Windows to
 
 The launcher's status panel uses `bridge-info` to read `True|BUILD_ID` or `False|BUILD_ID` after the version handshake. This command works before game attachment. The build ID is the host assembly's module version ID. A successful process attachment identifies the supported 1.07 build.
 
-The release ZIP at repository-root `out/MomodoraAP.zip` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld at `python-client/out/momo4.apworld` embeds the same host executable. See [Installation guide](../python-client/INSTALL.md).
+The release ZIP at repository-root `out/MomodoraAP.zip` contains `MomodoraBridge/Momodora.MemoryHost.exe` and the 32-bit DirectX proxy with the toast overlay. The APWorld at `python-client/out/momo4.apworld` embeds the same host executable. See [Installation guide](INSTALL.md).
 
 The `reconcile` command returns `FlagOnly` when it repairs a Garden, Cinder,
 or Monastery Key door flag while the player already has the key. Item restores

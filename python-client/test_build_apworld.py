@@ -31,7 +31,7 @@ class APWorldPackagingTests(unittest.TestCase):
                 self.assertIn("momo4/archipelago_client.py", archive.namelist())
                 self.assertIn("momo4/tracker_web/index.html", archive.namelist())
                 self.assertEqual(archive.read("momo4/docs/setup_en.md"),
-                                 (PROJECT / "python-client" / "INSTALL.md").read_bytes())
+                                 (PROJECT / "docs" / "INSTALL.md").read_bytes())
                 self.assertNotIn("momo4/standalone_options.py", archive.namelist())
                 settings = archive.read("momo4/Settings.py").decode()
                 self.assertIn("save_sync: SaveSync", settings)
