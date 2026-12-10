@@ -1,3 +1,7 @@
+// Render the Item Tracker from two inputs: packaged map geometry and live slot
+// snapshots. This module owns browser state, selection, filters, zoom, and the follow-
+// player view.
+
 const map = document.querySelector("#map");
 const mapPieces = document.querySelector("#map-pieces");
 const showRoomNumbers = document.querySelector("#show-room-numbers");
@@ -32,6 +36,7 @@ let selected;
 let zoom = 1;
 let followedGroup;
 
+// Set labels as text because names received from a room can contain arbitrary characters.
 function element(tag, text, className) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -39,16 +44,19 @@ function element(tag, text, className) {
   return node;
 }
 
+// Create geometry in the SVG namespace so the browser treats positions as map coordinates.
 function svgElement(tag, attributes) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
 }
 
+// Use a stable CSS variable name for each area's user-editable color.
 function areaProperty(area) {
   return `--area-${area.toLowerCase().replaceAll(" ", "-")}`;
 }
 
+// Join map art with room topology and create the SVG used by exploration and check overlays.
 function renderPieces({colors, pieces}, areaColors) {
   const bellColorIndex = colors.indexOf(bellColor);
   bellTops.clear();
@@ -80,10 +88,12 @@ function togglePiece(piece, hidden = !piece.classList.contains("is-hidden")) {
   piece.classList.toggle("is-hidden", hidden);
 }
 
+// Use confirmed exploration unless the player requests the whole map.
 function roomVisible(room) {
   return showWholeMap.checked || visitedRooms.has(Number(room));
 }
 
+// Show the current room immediately, even before its visit appears in the stored history.
 function renderExploration(currentGroup) {
   for (const piece of mapPieces.children) {
     const isCurrent = currentGroup !== undefined && topology.tiles.get(piece.dataset.tile).group === currentGroup;
@@ -92,6 +102,7 @@ function renderExploration(currentGroup) {
   }
 }
 
+// Translate server confirmation and reachability into marker styling and accessible text.
 function checkState(check) {
   if (check.collected) return ["collected", "Collected"];
   const logic = {in: "In logic", out: "Out of logic"}[check.logic] ?? "Logic unavailable";
@@ -99,6 +110,7 @@ function checkState(check) {
   return [check.logic ?? "unknown", logic];
 }
 
+// Keep the map point at the center of the viewport stable as its rendered size changes.
 function setZoom(value, center = true) {
   const x = (viewport.scrollLeft + viewport.clientWidth / 2) / map.offsetWidth;
   const y = (viewport.scrollTop + viewport.clientHeight / 2) / map.offsetHeight;
@@ -112,12 +124,14 @@ function setZoom(value, center = true) {
   }
 }
 
+// Translate the current game room into the corresponding group of map tiles.
 function playerGroup() {
   const room = snapshot?.current_room;
   if (snapshot?.status === "disconnected" || !Number.isInteger(room) || !topology || !roomPieces[room]) return;
   return topology.tiles.get(roomPieces[room].join(","))?.group;
 }
 
+// Scroll when the player moves to a different mapped room.
 function updateFollowPlayer() {
   const group = followPlayer.checked ? playerGroup() : undefined;
   if (group === followedGroup) return;
@@ -133,6 +147,7 @@ function updateFollowPlayer() {
 
 followPlayer.addEventListener("change", updateFollowPlayer);
 
+// Choose the compact panel layout when the browser is in portrait orientation.
 function updatePanelLayout() {
   playerPanel.open = checksPanel.open = !portrait.matches;
 }
@@ -140,6 +155,7 @@ function updatePanelLayout() {
 portrait.addEventListener("change", updatePanelLayout);
 updatePanelLayout();
 
+// Synchronize selection between the check list and the map.
 function selectCheck(check, fromMap) {
   selected = check.id;
   renderChecks();
@@ -160,10 +176,12 @@ function selectCheck(check, fromMap) {
   }
 }
 
+// Resolve a check's source to the room IDs used by the map.
 function mappedRooms(check) {
   return [sourceRooms[check.source]].flat().filter(room => roomPieces[room] && roomVisible(room));
 }
 
+// Build the filtered list and map markers from the same snapshot.
 function renderChecks() {
   const {checks = [], regions = []} = snapshot ?? {};
   const regionNames = [...new Set([...regions, ...checks.map(check => check.region)])];
@@ -245,6 +263,7 @@ function renderChecks() {
   if (focusInList) rows.get(Number(focusData.checkId))?.focus({preventScroll: true});
 }
 
+// Show slot identity, progress, and confirmed inventory from the snapshot.
 function renderPlayer() {
   const {slot_name, seed_name, checks = [], inventory, status} = snapshot ?? {};
   const connected = status === "connected" || status === "syncing";
@@ -270,6 +289,7 @@ function renderPlayer() {
   }));
 }
 
+// Refresh the browser views sharing the current snapshot.
 function render() {
   const {status, current_room: room} = snapshot ?? {status: "disconnected"};
   renderPlayer();
@@ -288,12 +308,15 @@ function render() {
   renderChecks();
 }
 
+// Poll the local tracker without overlapping requests and highlight newly confirmed checks.
 async function refresh() {
   try {
     const response = await fetch("/state.json", {signal: AbortSignal.timeout(3000)});
     if (!response.ok) throw new Error("Map state unavailable");
     const next = await response.json();
     const now = Date.now();
+    // A slot change invalidates the old comparison. Otherwise a difference
+    // between two unrelated check lists could look like a new confirmation.
     if (next.session !== snapshot?.session) {
       highlighted.clear();
       selected = undefined;
@@ -321,6 +344,7 @@ async function refresh() {
     document.querySelector("#current-room").hidden = true;
     lastSnapshot = undefined;
   } finally {
+    // Schedule the next request only after the current request has finished.
     setTimeout(refresh, 1000);
   }
 }
@@ -334,6 +358,7 @@ showCollected.addEventListener("change", renderChecks);
 showOutOfLogic.addEventListener("change", renderChecks);
 regionFilter.addEventListener("change", renderChecks);
 setZoom(1, false);
+// Fetch a packaged map data file and surface failures before parsing.
 async function loadMapData(path) {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`Map data unavailable: ${path}`);
@@ -362,6 +387,7 @@ settings.addEventListener("keydown", event => {
   settings.querySelector("summary").focus();
 });
 
+// Bind the color editor to CSS variables used by the map and check markers.
 function configurePalette(areaColors) {
   const palette = document.querySelector("#palette");
   const areaInputs = document.querySelector("#area-colors");

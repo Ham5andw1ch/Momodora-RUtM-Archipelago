@@ -1,10 +1,10 @@
-# MomodoraStandalone
+# Momodora RUtM Archipelago
 
-MomodoraStandalone connects Momodora: Reverie Under the Moonlight **1.07** to an Archipelago room. The Python client runs natively on Linux or Windows. The memory bridge and DirectX startup proxy are Windows binaries for the game, including when it runs through Wine or Steam Proton.
+Momodora RUtM Archipelago connects Momodora: Reverie Under the Moonlight **1.07** to an Archipelago room. The Python client runs natively on Linux or Windows. The Memory Bridge and DirectX startup proxy are Windows binaries for the game, including when it runs through Wine or Steam Proton.
 
 ## Play
 
-Install the `momo4.apworld` file from the release ZIP with **Install APWorld** in the Archipelago Launcher, then restart the Launcher. Install the proxy and bridge beside the game executable as described in the [beta setup guide](python-client/BETA_SETUP.md). For client commands, sync behavior, and troubleshooting, see the [Python client guide](python-client/README.md).
+Install the `momo4.apworld` file from the release ZIP with **Install APWorld** in the Archipelago Launcher, then restart the Launcher. Install the proxy and bridge beside the game executable as described in the [installation guide](python-client/INSTALL.md). For client commands, sync behavior, and troubleshooting, see the [Python client guide](python-client/README.md).
 
 ## Build
 

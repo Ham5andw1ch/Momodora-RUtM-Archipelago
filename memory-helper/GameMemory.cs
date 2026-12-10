@@ -1,3 +1,7 @@
+// The Memory Bridge's view of one Steam 1.07 process. This file owns process access,
+// snapshots, and inventory transactions. The other GameMemory files handle shops and
+// pickup presentation.
+
 using System;
 using System.ComponentModel;
 using System.Collections.Generic;
@@ -8,7 +12,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Momodora.Memory
 {
-    public sealed class GameMemory : IDisposable
+    public sealed partial class GameMemory : IDisposable
     {
         private readonly SafeProcessHandle handle;
         private readonly long moduleBase;
@@ -22,6 +26,7 @@ namespace Momodora.Memory
             ProcessId = processId;
         }
 
+        // Check the executable layout before exposing version-specific addresses to callers.
         public static GameMemory Attach(bool writable, int? processId = null)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
@@ -76,6 +81,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Resolve a chain of 32-bit game pointers starting at a module-relative address.
         public bool InConversation => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x670) != 0;
         public bool InventoryOpen => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0xAD0) != 0;
         public bool InGame => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x790) != 0;
@@ -85,6 +91,7 @@ namespace Momodora.Memory
 
         private long MunnyAddress() => Follow(0x2379600, 0x0, 0x4) + 0x540;
 
+        // Convert the GameMaker numeric value to the integer supported by room storage.
         private int ReadMunny()
         {
             var balance = ReadDouble(MunnyAddress());
@@ -93,6 +100,7 @@ namespace Momodora.Memory
             return (int)balance;
         }
 
+        // Pair the current balance with a death counter for guarded restores.
         public string ObserveMunny()
         {
             if (!InGame || ReadDouble(Follow(0x2371EA8, 0x4)) <= 0)
@@ -100,6 +108,43 @@ namespace Momodora.Memory
             return $"{ReadMunny()}|{DeathCount:R}";
         }
 
+        // Clear the shared pickup and door flag only when the diagnostic snapshot still matches.
+        public bool ClearGardenKeyFlag(int expectedProcess, double expectedSaves, double expectedDeaths, int expectedRoom,
+            Action<string> audit = null)
+        {
+            if (!writable)
+                throw new InvalidOperationException("Start the memory bridge with --write to clear the Garden Key flag.");
+            RequireLoadedSave();
+            if (InConversation || InventoryOpen)
+                throw new InvalidOperationException("Close menus and conversations before changing the Garden Key flag.");
+
+            var state = SaveState();
+            var room = Room;
+            var deaths = DeathCount;
+            var saves = ReadDouble(state);
+            if (expectedProcess != ProcessId || expectedRoom != room || expectedSaves != saves || expectedDeaths != deaths)
+                throw new InvalidOperationException("The live game changed since the Garden Key flag was observed. Observe it again.");
+
+            var flag = Sources107.Address(this, 4);
+            var before = ReadDouble(flag);
+            if (before != 1)
+                throw new InvalidOperationException("The Garden Key flag is not checked.");
+
+            var changes = new List<MemoryChange>();
+            QueueDouble(changes, flag, 0);
+            if (InConversation || InventoryOpen || !InGame || SaveState() != state || Room != room ||
+                ProcessId != expectedProcess || ReadDouble(state) != saves || DeathCount != deaths ||
+                !MatchesMemory(changes))
+                throw new InvalidOperationException("The game changed while preparing the Garden Key flag update. Try again.");
+
+            audit?.Invoke($"prepared Garden Key flag room={room} saves={saves:R} deaths={deaths:R} " +
+                $"process={ProcessId} {changes[0].Describe()}");
+            ApplyChanges(changes, 37, audit);
+            audit?.Invoke($"cleared Garden Key flag room={room} saves={saves:R} deaths={deaths:R} process={ProcessId}");
+            return true;
+        }
+
+        // Compare the live balance and save markers before applying a requested replacement.
         public bool RestoreMunny(int expected, double deaths, int balance, int? process = null, double? saves = null)
         {
             if (!writable || expected < 0 || balance < 0 || !InGame || InConversation)
@@ -114,12 +159,14 @@ namespace Momodora.Memory
             return true;
         }
 
+        // Resolve the source ID through the versioned map before reading its game value.
         public double ReadSource(int source)
         {
             RequireLoadedSave();
             return ReadDouble(Sources107.Address(this, source));
         }
 
+        // Read the active item IDs using the bounds of the game's allocated array.
         public double[] ReadInventory()
         {
             RequireLoadedSave();
@@ -134,6 +181,7 @@ namespace Momodora.Memory
 
         private long InventoryUsesHeader() => Follow(0x23782DC, 0x1b0);
 
+        // Resolve a player-owned array and verify its expected slot layout.
         private long EquippedUsesSlots() => PlayerArray(0xc60, ActiveSlotCount);
 
         private long EquipmentSlots() => PlayerArray(0x560, EquipmentSlotCount);
@@ -172,6 +220,7 @@ namespace Momodora.Memory
             return items;
         }
 
+        // Produce an audit snapshot that can explain the next reconciliation decision.
         public string ObserveInventory()
         {
             RequireLoadedSave();
@@ -189,6 +238,7 @@ namespace Momodora.Memory
                 $"passiflora={ReadDouble(state + 0x9d0):R} missive={ReadDouble(state + 0x400):R}";
         }
 
+        // Serialize a polling sample in the field order expected by Python Snapshot.parse.
         public string ObserveGameplay(bool includeMunny = false)
         {
             RequireLoadedSave();
@@ -196,7 +246,6 @@ namespace Momodora.Memory
             var state = SaveState();
             var baseState = Follow(0x2379600, 0x0, 0x4);
             var player = Follow(0x2371EA8, 0x4);
-            var charges = Follow(0x23782F4, 0x14, 0x0);
             var checkedSources = CheckedFieldSources(state);
             var roomSources = FieldSources.Where(id => Sources107.IsInRoom(id, room));
             var saves = ReadDouble(state);
@@ -207,7 +256,6 @@ namespace Momodora.Memory
                 throw new InvalidOperationException("The game saved or respawned during observation. Try again.");
             return $"{room}|{saves:R}|{deaths:R}|{health:R}|" +
                 $"{ReadDouble(baseState + 0xAC0):R}|{ReadDouble(baseState + 0x670) != 0}|" +
-                $"{ReadDouble(charges + 0x1c0):R}|{ReadDouble(state + 0x3f0):R}|" +
                 $"{string.Join(",", checkedSources)}|{ReadDouble(state + 0xD0):R}|{string.Join(",", roomSources)}|{ReadDouble(state + 0x760):R}|{ProcessId}{munny}";
         }
 
@@ -220,6 +268,7 @@ namespace Momodora.Memory
             return FieldSources.Where(id => BitConverter.ToDouble(flags, Sources107.FieldOffset(id)) == 1);
         }
 
+        // Reject Save Sync writes if the game process, save, life, or pickup flags have changed.
         private bool MatchesInventoryGuard(long state, string guard)
         {
             if (guard == null)
@@ -229,544 +278,7 @@ namespace Momodora.Memory
                 $"{ProcessId}|{ReadDouble(state):R}|{ReadDouble(player + 0x530):R}|{string.Join(",", CheckedFieldSources(state))}";
         }
 
-        public string ObserveShopStock()
-        {
-            RequireLoadedSave();
-            var room = Room;
-            return string.Join(",", Enumerable.Range(8, 12)
-                .Where(id => Sources107.IsInRoom(id, room))
-                .Select(id => $"{id}:{ReadSource(id):R}"));
-        }
-
-        // Shop stock temporarily uses item tokens so purchases can be detected safely.
-        private static readonly int[] ShopTokens = { 19, 20, 29, 30 };
-        private const int ShopTitleSize = 64;
-        private const int ShopDescriptionSize = 256;
-        private const int ShopLabelSize = ShopTitleSize + ShopDescriptionSize;
-        private const int ShopStringHeaderSize = 16;
-        private static int shopLabelProcess;
-        private static readonly Dictionary<string, long> ShopLabelBuffers = new Dictionary<string, long>();
-
-        private long ShopLabels(byte[] title, byte[] description)
-        {
-            if (shopLabelProcess != ProcessId)
-            {
-                ShopLabelBuffers.Clear();
-                shopLabelProcess = ProcessId;
-            }
-
-            // Published strings are immutable because the renderer may hold references to them.
-            var key = Convert.ToBase64String(title) + ":" + Convert.ToBase64String(description);
-            if (ShopLabelBuffers.TryGetValue(key, out var address))
-                return address;
-
-            var allocation = VirtualAllocEx(handle, IntPtr.Zero, (UIntPtr)ShopLabelSize, 0x3000, 0x04);
-            if (allocation == IntPtr.Zero)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not allocate shop labels.");
-            address = allocation.ToInt64();
-            try
-            {
-                var data = new byte[ShopLabelSize];
-                WriteShopString(data, address, 0, title);
-                WriteShopString(data, address, ShopTitleSize, description);
-                Write(address, data);
-            }
-            catch
-            {
-                VirtualFreeEx(handle, allocation, UIntPtr.Zero, 0x8000);
-                throw;
-            }
-
-            ShopLabelBuffers.Add(key, address);
-            return address;
-        }
-
-        private static void WriteShopString(byte[] buffer, long address, int offset, byte[] bytes)
-        {
-            // GameMaker's 32-bit string reference stores a data pointer, reference count,
-            // and byte length. Each token's records are rooted for the game process lifetime.
-            Buffer.BlockCopy(BitConverter.GetBytes(checked((uint)(address + offset + ShopStringHeaderSize))),
-                0, buffer, offset, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(0x10000000), 0, buffer, offset + 4, 4);
-            Buffer.BlockCopy(BitConverter.GetBytes(bytes.Length), 0, buffer, offset + 8, 4);
-            Buffer.BlockCopy(bytes, 0, buffer, offset + ShopStringHeaderSize, bytes.Length);
-        }
-
-        private static int pickupLabelProcess;
-        private static int pickupLabelRoom = -1;
-        private static List<MemoryChange> ivoryBugRenderChanges;
-        private static readonly Dictionary<int, List<MemoryChange>> PickupIconChanges =
-            new Dictionary<int, List<MemoryChange>>();
-        private const int ArchipelagoPickupFrame = 33;
-        private static readonly Dictionary<int, MemoryChange> PickupLabels =
-            new Dictionary<int, MemoryChange>();
-
-        private long PickupLabelSlot(int offset)
-        {
-            var table = Follow(0x23782B8, 0xC, 0x0, 0x0);
-            var entry = ReadPointer(ReadPointer(table + offset) + 0xC);
-            var key = System.Text.Encoding.ASCII.GetBytes(Sources107.PickupStringKey(offset) + "\0");
-            if (ReadInt32(entry + 12) != 1 || !Read(ReadPointer(ReadPointer(entry)), key.Length).SequenceEqual(key))
-                throw new InvalidOperationException("Native pickup dialogue entry does not match its expected key.");
-            return entry + 0x10;
-        }
-
-        private List<MemoryChange> IvoryBugRenderOverrides()
-        {
-            // The renderer has a plain-text case for the unused sys_dia11 key.
-            // Give that case the Ivory Bug key, then disable the earlier count case.
-            // These are comparison literals, separate from pickup and localization keys.
-            var plainKey = moduleBase + Sources107.PlainDialogueRenderKeyRva;
-            var bugKey = moduleBase + Sources107.IvoryBugRenderKeyRva;
-            var plain = System.Text.Encoding.ASCII.GetBytes("sys_dia11\0");
-            var bug = System.Text.Encoding.ASCII.GetBytes("sys_dia03\0");
-            if (!Read(plainKey, plain.Length).SequenceEqual(plain) ||
-                !Read(bugKey, bug.Length).SequenceEqual(bug))
-                throw new InvalidOperationException("Ivory Bug renderer keys do not match Steam 1.07.");
-
-            return new List<MemoryChange>
-            {
-                new MemoryChange(plainKey + 7, new[] { plain[7], plain[8] }, new[] { bug[7], bug[8] }),
-                new MemoryChange(bugKey, new[] { bug[0] }, new[] { (byte)'!' }),
-            };
-        }
-
-        private List<MemoryChange> PickupIconOverrides(int offset, int item)
-        {
-            var frames = Sources107.PickupFrames(offset);
-            if (frames.Length == 0)
-                return new List<MemoryChange>();
-            if (item == -1)
-            {
-                if (!System.Threading.EventWaitHandle.TryOpenExisting(
-                    $@"Local\MomodoraPickupIcon-{ProcessId}", out var ready))
-                    return new List<MemoryChange>();
-                using (ready)
-                    if (!ready.WaitOne(0))
-                        return new List<MemoryChange>();
-                item = ArchipelagoPickupFrame;
-            }
-            // The inventory sheet shares one frame across the crest fragments.
-            // Vitality has no inventory frame, so reuse the fragment icon.
-            item = Math.Min(item, 53);
-
-            var vanilla = BitConverter.GetBytes((double)frames[0]);
-            var replacement = BitConverter.GetBytes((double)item).Skip(4).ToArray();
-            var changes = new List<MemoryChange>();
-            PickupIconChanges.TryGetValue(offset, out var previous);
-            foreach (var rva in frames.Skip(1))
-            {
-                var address = moduleBase + rva;
-                var current = Read(address, 16);
-                var original = previous?.FirstOrDefault(change => change.Address == address + 4);
-                var expected = original == null ? vanilla.Skip(4) : original.After;
-                if (!current.Take(4).SequenceEqual(vanilla.Take(4)) ||
-                    !current.Skip(4).Take(4).SequenceEqual(expected) ||
-                    current.Skip(8).Any(value => value != 0))
-                    return new List<MemoryChange>();
-                if (!expected.SequenceEqual(replacement))
-                    changes.Add(new MemoryChange(address + 4, expected.ToArray(), replacement));
-            }
-            return changes;
-        }
-
-        private void RestorePickupIcons(int offset)
-        {
-            if (!PickupIconChanges.TryGetValue(offset, out var changes))
-                return;
-            var restore = changes
-                .Where(change => Read(change.Address, 4).SequenceEqual(change.After))
-                .Select(change => new MemoryChange(change.Address, change.After, change.Before)).ToList();
-            ApplyChanges(restore, offset, null);
-            PickupIconChanges.Remove(offset);
-        }
-
-        private static string PickupLabelResult(bool success, IEnumerable<int> sources)
-        {
-            return (success ? "True" : "False") + "|" + string.Join(",", sources.OrderBy(source => source));
-        }
-
-        public string UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons)
-        {
-            var appliedSources = new HashSet<int>();
-            if (!writable)
-                return PickupLabelResult(false, appliedSources);
-            if (pickupLabelProcess != ProcessId)
-            {
-                PickupLabels.Clear();
-                PickupIconChanges.Clear();
-                ivoryBugRenderChanges = null;
-                pickupLabelRoom = -1;
-                pickupLabelProcess = ProcessId;
-            }
-            if (labels.Count == 0 && PickupLabels.Count == 0 && PickupIconChanges.Count == 0 && ivoryBugRenderChanges == null)
-                return PickupLabelResult(true, appliedSources);
-            if (!InGame || (room >= 0 && Room != room) || InConversation)
-                return PickupLabelResult(false, appliedSources);
-
-            var desired = new Dictionary<int, byte[]>();
-            var desiredIcons = new Dictionary<int, int>();
-            var desiredSources = new Dictionary<int, int>();
-            if (labels.Count != 0)
-            {
-                // A generic popup may be shared by several pickups. Only label it when
-                // one live source can trigger it in this room.
-                foreach (var group in FieldSources.Where(source => Sources107.IsInRoom(source, room))
-                    .GroupBy(Sources107.PickupStringOffset))
-                {
-                    if (group.Key < 0)
-                        continue;
-                    var available = group.Where(source => ReadSource(source) == 0).Take(2).ToArray();
-                    if (available.Length == 1 && labels.TryGetValue(available[0], out var label))
-                    {
-                        desired.Add(group.Key, label);
-                        desiredIcons.Add(group.Key, icons[available[0]]);
-                        desiredSources.Add(group.Key, available[0]);
-                    }
-                }
-                // The game appends a separate HP line to its Vitality Fragment popup.
-                if (desired.ContainsKey(Sources107.VitalityPickupOffset))
-                    desired.Add(Sources107.VitalityHpSuffixOffset, new byte[0]);
-            }
-
-            foreach (var offset in PickupLabels.Keys.ToArray())
-            {
-                var change = PickupLabels[offset];
-                var slot = PickupLabelSlot(offset);
-                if (slot != change.Address || ReadInt32(slot + 12) != 1 ||
-                    !Read(slot, 4).SequenceEqual(change.After))
-                    PickupLabels.Remove(offset);
-                // The pickup flag can change before the game finishes opening its popup.
-                else if (room != pickupLabelRoom)
-                {
-                    Write(slot, change.Before);
-                    PickupLabels.Remove(offset);
-                }
-            }
-
-            foreach (var offset in PickupIconChanges.Keys.Where(offset => !PickupLabels.ContainsKey(offset)).ToArray())
-                RestorePickupIcons(offset);
-
-            if (ivoryBugRenderChanges != null && !PickupLabels.ContainsKey(Sources107.IvoryBugPickupOffset))
-            {
-                var restore = ivoryBugRenderChanges.AsEnumerable().Reverse()
-                    .Where(change => Read(change.Address, change.After.Length).SequenceEqual(change.After))
-                    .Select(change => new MemoryChange(change.Address, change.After, change.Before)).ToList();
-                ApplyChanges(restore, Sources107.IvoryBugPickupOffset, null);
-                ivoryBugRenderChanges = null;
-            }
-
-            pickupLabelRoom = room;
-            foreach (var entry in desired)
-            {
-                var slot = PickupLabelSlot(entry.Key);
-                var before = Read(slot, 4);
-                if (ReadInt32(slot + 12) != 1 || BitConverter.ToUInt32(before, 0) == 0)
-                    throw new InvalidOperationException("Native pickup text has an unexpected format.");
-                var buffer = ShopLabels(new byte[0], entry.Value) + ShopTitleSize;
-                var after = BitConverter.GetBytes(checked((uint)buffer));
-                var iconChanges = desiredIcons.TryGetValue(entry.Key, out var item)
-                    ? PickupIconOverrides(entry.Key, item) : new List<MemoryChange>();
-                var renderChanges = entry.Key == Sources107.IvoryBugPickupOffset && ivoryBugRenderChanges == null
-                    ? IvoryBugRenderOverrides() : null;
-                var changes = new List<MemoryChange>(iconChanges);
-                if (renderChanges != null)
-                    changes.AddRange(renderChanges);
-                if (!before.SequenceEqual(after))
-                    changes.Add(new MemoryChange(slot, before, after));
-                if (changes.Count == 0)
-                {
-                    if (desiredSources.TryGetValue(entry.Key, out var unchangedSource))
-                        appliedSources.Add(unchangedSource);
-                    continue;
-                }
-                if (!InGame || Room != room || InConversation ||
-                    PickupLabelSlot(entry.Key) != slot || !MatchesMemory(changes))
-                    return PickupLabelResult(false, appliedSources);
-                ApplyChanges(changes, entry.Key, null);
-                if (desiredSources.TryGetValue(entry.Key, out var appliedSource))
-                    appliedSources.Add(appliedSource);
-                if (renderChanges != null)
-                    ivoryBugRenderChanges = renderChanges;
-
-                if (iconChanges.Count != 0)
-                {
-                    if (!PickupIconChanges.TryGetValue(entry.Key, out var originals))
-                    {
-                        originals = new List<MemoryChange>();
-                        PickupIconChanges.Add(entry.Key, originals);
-                    }
-                    foreach (var change in iconChanges)
-                    {
-                        var original = originals.FindIndex(value => value.Address == change.Address);
-                        if (original < 0)
-                            originals.Add(change);
-                        else
-                            originals[original] = new MemoryChange(change.Address, originals[original].Before, change.After);
-                    }
-                }
-                PickupLabels[entry.Key] = new MemoryChange(slot,
-                    PickupLabels.TryGetValue(entry.Key, out var previous) ? previous.Before : before, after);
-            }
-            return PickupLabelResult(true, appliedSources);
-        }
-
-        private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;
-
-        private void QueueShopLabels(List<MemoryChange> changes, long itemInfo, byte[] payload)
-        {
-            var separator = Array.IndexOf(payload, (byte)0);
-            var title = separator < 0
-                ? System.Text.Encoding.ASCII.GetBytes("Archipelago Item")
-                : payload.Take(separator).ToArray();
-            var description = separator < 0 ? payload : payload.Skip(separator + 1).ToArray();
-            if (title.Length == 0 || title.Length >= ShopTitleSize - ShopStringHeaderSize ||
-                description.Length >= ShopDescriptionSize - ShopStringHeaderSize || description.Contains((byte)0))
-                throw new ArgumentException("Invalid shop label.");
-
-            const int stringKind = 1;
-            if (ReadInt32(itemInfo + 0x10 + 12) != stringKind ||
-                ReadInt32(itemInfo + 0x20 + 12) != stringKind)
-                throw new InvalidOperationException("Shop item text has an unexpected format.");
-
-            var labels = ShopLabels(title, description);
-            QueueShopLabelPointer(changes, itemInfo + 0x10, labels);
-            QueueShopLabelPointer(changes, itemInfo + 0x20, labels + ShopTitleSize);
-        }
-
-        private void QueueShopLabelPointer(List<MemoryChange> changes, long address, long label)
-        {
-            var previous = Read(address, 4);
-            var replacement = checked((uint)label);
-            if (BitConverter.ToUInt32(previous, 0) != replacement)
-                changes.Add(new MemoryChange(address, previous, BitConverter.GetBytes(replacement)));
-        }
-
-        public bool RefreshShopLabels(int source, int token, byte[] description)
-        {
-            if (!writable)
-                throw new InvalidOperationException("Start the memory bridge with --write.");
-            RequireLoadedSave();
-            if (source < 8 || source > 18 || !ShopTokens.Contains(token))
-                throw new ArgumentOutOfRangeException(nameof(source));
-
-            var room = Room;
-            if (!Sources107.IsInRoom(source, room) || ReadSource(source) != token)
-                return false;
-
-            var changes = new List<MemoryChange>();
-            var itemInfo = ShopItemInfo(token);
-            QueueShopLabels(changes, itemInfo, description);
-            if (changes.Count == 0)
-                return true;
-            // The game can rebuild its item text after stock was installed. Repair only
-            // text pointers to fully initialized strings, even while the shop is drawing.
-            if (!InGame || Room != room || ReadSource(source) != token ||
-                ShopItemInfo(token) != itemInfo || !MatchesMemory(changes))
-                return false;
-            ApplyChanges(changes, token, null);
-            return true;
-        }
-
-        public bool SetShopStock(int source, double expected, double replacement,
-            byte[] description = null)
-        {
-            RequireWritableSave();
-            if (source < 8 || source > 18)
-                throw new ArgumentOutOfRangeException(nameof(source));
-            if (InventoryOpen)
-                return false;
-            bool installing = ShopTokens.Contains((int)replacement);
-            if (!installing && !ShopTokens.Contains((int)expected))
-                throw new ArgumentException("Expected a shop token when restoring stock.");
-
-            var room = Room;
-            var state = SaveState();
-            if (installing && !Sources107.IsInRoom(source, room))
-                return false;
-            var address = Sources107.Address(this, source);
-            if (ReadDouble(address) != expected)
-                return !installing; // The old shop token has already been replaced.
-
-            var changes = new List<MemoryChange>();
-            if (installing)
-                QueueShopLabels(changes, ShopItemInfo((int)replacement),
-                    description ?? System.Text.Encoding.ASCII.GetBytes("Use /shop in Archipelago."));
-            changes.Add(new MemoryChange(address, BitConverter.GetBytes(expected), BitConverter.GetBytes(replacement)));
-            RequireWritableSave();
-            if (InventoryOpen || Room != room || SaveState() != state ||
-                Sources107.Address(this, source) != address || !MatchesMemory(changes))
-                return false;
-            ApplyChanges(changes, (int)replacement, null);
-            return true;
-        }
-
-        public bool HoldSoldOutShopItems(Dictionary<int, int> stock)
-        {
-            if (!writable)
-                throw new InvalidOperationException("Start the memory bridge with --write.");
-            RequireLoadedSave();
-            if (stock.Any(entry => entry.Key < 8 || entry.Key > 18 || !ShopTokens.Contains(entry.Value)))
-                throw new ArgumentException("Invalid sold-out shop stock.");
-
-            var room = Room;
-            if (!InConversation || InventoryOpen || !MatchesShopStock(stock, room))
-                return false;
-
-            var state = SaveState();
-            var header = Follow(0x23782DC, 0x1ac);
-            var start = ReadPointer(header + 0xC);
-            var countAddress = header + 4;
-            var count = ReadInt32(countAddress);
-            var capacity = InventoryCapacity(start);
-            var inventory = ReadInventory(start, count, capacity);
-            var missing = stock.Values.Distinct().Where(token => !inventory.Contains(token)).ToArray();
-            if (missing.Length == 0)
-                return true;
-            if (missing.Length > capacity - count)
-                return false;
-
-            var changes = new List<MemoryChange>();
-            for (var index = 0; index < missing.Length; index++)
-            {
-                var address = start + (count + index) * 16;
-                var entry = new byte[16];
-                Buffer.BlockCopy(BitConverter.GetBytes((double)missing[index]), 0, entry, 0, sizeof(double));
-                changes.Add(new MemoryChange(address, Read(address, 16), entry));
-            }
-            changes.Add(new MemoryChange(countAddress, BitConverter.GetBytes(count),
-                BitConverter.GetBytes(count + missing.Length)));
-            var usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count), new double[missing.Length]);
-            if (!InGame || !InConversation || InventoryOpen || Room != room || SaveState() != state ||
-                !usesUnchanged() || !MatchesShopStock(stock, room) || Follow(0x23782DC, 0x1ac) != header ||
-                ReadPointer(header + 0xC) != start || ReadInt32(countAddress) != count ||
-                !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
-                !MatchesMemory(changes))
-                return false;
-
-            ApplyChanges(changes, 0, null);
-            return true;
-        }
-
-        private bool MatchesShopStock(Dictionary<int, int> stock, int room) =>
-            stock.All(entry => Sources107.IsInRoom(entry.Key, room) && ReadSource(entry.Key) == entry.Value);
-
-        public int[] TakeShopReceipts(int[] tokens, bool requireClosedInventory = false)
-        {
-            RequireWritableSave();
-            if (tokens.Any(token => !ShopTokens.Contains(token)))
-                throw new ArgumentOutOfRangeException(nameof(tokens));
-            if (InventoryOpen)
-            {
-                if (requireClosedInventory)
-                    throw new InvalidOperationException("Close the inventory before releasing shop tokens.");
-                return new int[0];
-            }
-
-            var state = SaveState();
-            var room = Room;
-            var header = Follow(0x23782DC, 0x1ac);
-            var start = ReadPointer(header + 0xC);
-            var count = ReadInt32(header + 4);
-            var inventory = ReadInventory(start, count, InventoryCapacity(start));
-            var changes = new List<MemoryChange>();
-            var receipts = new HashSet<int>();
-            var retained = new List<int>();
-            int kept = 0;
-            for (int i = 0; i < count; i++)
-            {
-                int id = (int)inventory[i];
-                if (inventory[i] == id && tokens.Contains(id))
-                {
-                    receipts.Add(id);
-                    continue;
-                }
-                if (i != kept)
-                {
-                    var address = start + kept * 16;
-                    changes.Add(new MemoryChange(address, Read(address, 16), Read(start + i * 16, 16)));
-                }
-                retained.Add(i);
-                kept++;
-            }
-
-            var equippedAddress = EquipmentSlots();
-            var equipped = ReadEquipment(equippedAddress);
-            for (int i = 0; i < equipped.Length; i++)
-            {
-                int id = (int)equipped[i];
-                if (equipped[i] == id && tokens.Contains(id))
-                {
-                    receipts.Add(id);
-                    QueueDouble(changes, equippedAddress + i * 16, -1);
-                }
-            }
-            if (kept != count)
-                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(kept)));
-            if (changes.Count == 0)
-                return new int[0];
-            var usesUnchanged = QueueInventoryUses(changes, inventory, retained, new double[0]);
-
-            RequireWritableSave();
-            if (InventoryOpen || Room != room || SaveState() != state || !usesUnchanged() ||
-                Follow(0x23782DC, 0x1ac) != header ||
-                ReadPointer(header + 0xC) != start || ReadInt32(header + 4) != count ||
-                !ReadInventory(start, count, InventoryCapacity(start)).SequenceEqual(inventory) ||
-                EquipmentSlots() != equippedAddress || !ReadEquipment(equippedAddress).SequenceEqual(equipped) ||
-                !MatchesMemory(changes))
-                throw new InvalidOperationException("The game changed while handling shop purchases. Try again.");
-
-            ApplyChanges(changes, 0, null);
-            return receipts.OrderBy(id => id).ToArray();
-        }
-
-        // Guarded gameplay writes and inventory reconciliation.
-        public bool ReplaceBellflower(double beforeRuntime, double beforeSaved)
-        {
-            RequireWritableSave();
-            if (Room != 25 || ReadSource(0) != 1)
-                return false;
-            if (beforeRuntime < 0 || beforeSaved < 0 ||
-                double.IsNaN(beforeRuntime) || double.IsNaN(beforeSaved))
-                throw new ArgumentOutOfRangeException(nameof(beforeRuntime));
-
-            long state = SaveState();
-            long runtime = Follow(0x23782F4, 0x14, 0x0) + 0x1c0;
-            long saved = state + 0x3f0;
-            double runtimeDelta = ReadDouble(runtime) - beforeRuntime;
-            double savedDelta = ReadDouble(saved) - beforeSaved;
-            // The inventory diff may already have removed the vanilla charges.
-            if (runtimeDelta == 0 && savedDelta == 0)
-                return true;
-            if (runtimeDelta <= 0 || runtimeDelta > 3 || savedDelta != runtimeDelta)
-                return false;
-
-            var changes = new List<MemoryChange>();
-            QueueDouble(changes, runtime, beforeRuntime);
-            QueueDouble(changes, saved, beforeSaved);
-
-            var header = Follow(0x23782DC, 0x1ac);
-            var start = ReadPointer(header + 0xC);
-            var count = ReadInt32(header + 4);
-            var inventory = ReadInventory(start, count, InventoryCapacity(start));
-            Func<bool> usesUnchanged = () => true;
-            if (beforeRuntime == 0 && inventory.Contains(4))
-            {
-                if (inventory[count - 1] != 4)
-                    return false;
-                usesUnchanged = QueueInventoryUses(changes, inventory, Enumerable.Range(0, count - 1), new double[0]);
-                changes.Add(new MemoryChange(header + 4, BitConverter.GetBytes(count), BitConverter.GetBytes(count - 1)));
-            }
-
-            RequireWritableSave();
-            if (Room != 25 || SaveState() != state || ReadSource(0) != 1 ||
-                Follow(0x23782DC, 0x1ac) != header || ReadPointer(header + 0xC) != start ||
-                ReadInt32(header + 4) != count || !usesUnchanged() || !MatchesMemory(changes))
-                return false;
-            ApplyChanges(changes, 4, null);
-            return true;
-        }
-
+        // Apply the requested death only while the game is still in the room that triggered it.
         public void KillPlayer(int expectedRoom)
         {
             RequireWritableSave();
@@ -777,6 +289,7 @@ namespace Momodora.Memory
                 Write(health, BitConverter.GetBytes(0.0));
         }
 
+        // Enforce write mode and a loaded save outside blocking dialogue.
         private void RequireWritableSave()
         {
             if (!writable)
@@ -801,6 +314,7 @@ namespace Momodora.Memory
         private const int MapleLeaf = 42;
         private const int FreshSpringLeaf = 43;
 
+        // Preserve scripted item trades recorded in the save even if the room delivered the item.
         private bool ItemSpent(long state, int item)
         {
             switch (item)
@@ -814,6 +328,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Remove excess managed entries while preserving unrelated pickups and saved trades.
         public string TrimInventory(Dictionary<int, int> earned, HashSet<int> managed, Action<string> audit = null,
             string guard = null)
         {
@@ -852,6 +367,8 @@ namespace Momodora.Memory
                     unequipped.Add(id);
                 }
             }
+            // Compact the item array in place. Preserve source indices so the
+            // parallel uses array follows the same ordering and replacements.
             var seen = new HashSet<int>();
             var retained = new List<int>();
             bool springLeafEarned = earned.ContainsKey(FreshSpringLeaf);
@@ -931,6 +448,8 @@ namespace Momodora.Memory
             if (changes.Count == 0)
                 return "";
 
+            // The game continues running while the diff is built. Recheck its
+            // pointers and guards before committing the staged writes.
             RequireWritableSave();
             if (InventoryOpen || Room != room || SaveState() != state ||
                 !MatchesInventoryGuard(state, guard) ||
@@ -980,6 +499,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Bring an earned item up to the requested quantity, including its counters and game flags.
         public string ReconcileItem(int id, int quantity, Action<string> audit = null, string guard = null)
         {
             if (!writable)
@@ -1120,6 +640,7 @@ namespace Momodora.Memory
             return repairedDoorFlag && !addEntry ? "FlagOnly" : "True";
         }
 
+        // Encode an item ID in one GameMaker array cell.
         private static byte[] InventoryEntry(int id)
         {
             // Initialize the entire GameMaker real value, including its flags and type.
@@ -1129,6 +650,7 @@ namespace Momodora.Memory
         }
 
         // Native inventory additions append a use count at the same index as the item ID.
+        // Rebuild remaining uses in the new inventory order and return a pre-write check for the old array.
         private Func<bool> QueueInventoryUses(List<MemoryChange> changes, double[] inventory,
             IEnumerable<int> retained, double[] appendedUses, int replacementIndex = -1, int replacementId = 0)
         {
@@ -1153,6 +675,8 @@ namespace Momodora.Memory
                     continue;
                 }
 
+                // Preserve finite charges from the previous cell. An unlimited
+                // sentinel carried over from another item cannot be reused.
                 var current = BitConverter.ToDouble(priorUses, index * 16);
                 values.Add(current == UnlimitedUses ? maximum : current);
             }
@@ -1188,9 +712,11 @@ namespace Momodora.Memory
             changes.Add(new MemoryChange(address, before, after));
         }
 
+        // Verify the bytes targeted by the transaction still match their captured values.
         private bool MatchesMemory(List<MemoryChange> changes) =>
             changes.All(change => Read(change.Address, change.Before.Length).SequenceEqual(change.Before));
 
+        // Apply staged writes and attempt to restore previous bytes if a write fails.
         private void ApplyChanges(List<MemoryChange> changes, int id, Action<string> audit)
         {
             int attempted = 0;
@@ -1219,6 +745,7 @@ namespace Momodora.Memory
             }
         }
 
+        // Convert room item quantities into the game's charge capacity.
         internal static int ChargeCapacity(int id, int quantity)
         {
             int charges = 0;
@@ -1234,6 +761,7 @@ namespace Momodora.Memory
             return charges;
         }
 
+        // Stage a numeric write only when the target differs from the current value.
         private void QueueDouble(List<MemoryChange> changes, long address, double target)
         {
             var before = Read(address, 8);
@@ -1284,6 +812,7 @@ namespace Momodora.Memory
                 throw new InvalidOperationException("Load a game before accessing its live inventory or locations.");
         }
 
+        // Read the game's allocation limit before inspecting or modifying a list.
         private int InventoryCapacity(long start)
         {
             var bytes = ReadInt32(start - 0x10);
@@ -1307,6 +836,7 @@ namespace Momodora.Memory
             return items;
         }
 
+        // Read a game address as a 32-bit value even on a 64-bit host.
         private long ReadPointer(long address)
         {
             var pointer = BitConverter.ToUInt32(Read(address, 4), 0);
@@ -1315,6 +845,7 @@ namespace Momodora.Memory
             return pointer;
         }
 
+        // Require a complete transfer because callers decode fixed-size game structures.
         private int ReadInt32(long address) => BitConverter.ToInt32(Read(address, 4), 0);
         private double ReadDouble(long address) => BitConverter.ToDouble(Read(address, 8), 0);
 
@@ -1327,6 +858,7 @@ namespace Momodora.Memory
             return bytes;
         }
 
+        // Require a complete transfer so callers can roll back partial writes.
         private void Write(long address, byte[] bytes)
         {
             if (!WriteProcessMemory(handle, new IntPtr(address), bytes, (UIntPtr)bytes.Length, out var transferred)

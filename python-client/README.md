@@ -1,18 +1,28 @@
-# Momodora standalone client
+# Momodora RUtM Archipelago client
 
-The client runs natively on Linux. The C# memory bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
+The Launcher client runs natively on Linux and Windows. The C# Memory Bridge runs beside Momodora: Reverie Under the Moonlight **1.07**, on Windows or in the same Wine prefix as the game.
 
 For the project overview and root build instructions, see the repository [README](../README.md). For a code map, module responsibilities, and Mermaid runtime flows, see [ARCHITECTURE.md](ARCHITECTURE.md) and the [codebase map](../CODEBASE.md).
 
-## Beta setup
+## Installation
 
-Extract `MomodoraAP.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Beta setup](BETA_SETUP.md) for commands and manual launch.
+Extract `MomodoraAP.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Installation guide](INSTALL.md) for commands and manual launch.
 
 Run `./build.sh` from the repository root on Linux or `build.bat` on Windows to build the bridge, native DirectX proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build requires Python 3, a C# compiler (`mcs` or `csc`), and the 32-bit i686 MinGW-w64 C and C++ compilers on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui archive. The default expects a sibling checkout of `MomodoraArchipelagoRandomizer`. Pass `--upstream PATH` to select another checkout or `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/out/momo4.apworld` and `out/MomodoraAP.zip`; bridge files are placed in `memory-helper/out/` in the same folder structure as the ZIP. The APWorld preserves upstream rules and IDs.
 
 The Momodora panel appears below the room connection controls and keeps connection, game readiness, and check progress in fixed rows. Gameplay events appear in the client chat. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 
-For the optional standalone terminal client, install `python-client/requirements.txt` and run `python3 python-client/client.py wss://archipelago.gg:PORT SLOT --sync-inventory`. For a room without TLS, specify `ws://HOST:PORT` explicitly. In either the Launcher console or terminal client, watcher messages such as inventory changes are quiet by default; use `/verbose on` to show them and `/verbose off` to hide them again. The Launcher summary keeps connection, game readiness, and check progress in fixed rows; event details remain in the client chat. Neither Python client needs Wine or a Python process-memory package.
+The Launcher summary shows connection, game readiness, and check progress.
+Use `/verbose on` in the client console for inventory and watcher messages.
+
+### Optional terminal client
+
+Run `python3 python-client/client.py ws://HOST:PORT SLOT` from a source
+checkout after installing `python-client/requirements.txt`. Use `wss://` for
+TLS. Type `/received` to list deliveries, `/game` to inspect the local game,
+or `/quit` to disconnect. Add `--sync-inventory` to enable inventory and
+munny sync for a room with Save Sync disabled. Use the Launcher client for
+sending gameplay checks and playing with Save Sync.
 
 ## Startup proxy and overlay
 
@@ -34,32 +44,30 @@ items. Items outside the room's randomized pool are preserved, including vanilla
 no-hit rewards when Hard Mode is off. Equipment slots are read separately. Sync clears
 unearned equipped items and counts earned equipped items as present. Past
 world progress is not reset. Save at a bell to keep the
-changes. You can load a different save or start fresh while connected. The client reconciles the loaded inventory against the same room’s history. Use `/inventory_sync off` to pause inventory reconciliation, field checks, and shop tracking, and `/inventory_sync on` to resume them.
+changes. You can load a different save or start fresh while connected. The client reconciles the loaded inventory against the same room’s history.
 
-With sync enabled, each room slot keeps its own munny balance. A slot
-with no stored value starts at zero, even if your loaded save has munnies.
-The client restores the stored balance when you connect, load a save, or
-respawn. By default, pickups and purchases update that balance immediately. Munny
-sync pauses with inventory sync and does not add location checks.
+With inventory sync enabled, Archipelago stores a **Munny Balance** for your
+slot. It starts at zero when the server has no stored value. The client
+restores that balance when you connect, load a save, or respawn. By default,
+pickups and purchases update it immediately.
 
 ### Save Sync
 
 Set `save_sync: true` under the Momodora options in your player YAML before
-generating a room. The default sends checks immediately. With Save Sync on,
-use the Launcher client. If a pickup or purchase contains an item for your
-slot, you can use a temporary copy of that randomized item before saving.
-A check for another slot queues the delivery until you save at a bell.
-Inventory sync removes the vanilla pickup. Death or a reload before saving
-discards the unsaved queue and its temporary items. The Momodora panel shows how many checks are waiting for a bell.
+generating a room. With Save Sync enabled, use the Launcher client.
 
-Items already delivered by Archipelago stay available after death. With
-Save Sync enabled, loading a save restores the slot's banked munny balance.
-Pickups and purchases change what you can spend this life. A bell saves the
-resulting balance to Archipelago alongside the queued checks. Death or a
-reload before the bell restores the banked balance, so unsaved shop
-purchases are refunded and unsaved earnings are lost. Final boss
-completion reports when the goal conditions are met. Keep the Launcher client open until the room
-acknowledges your saved checks.
+- **Temporary Checks** are checks found locally since your last bell save.
+  Saving makes them pending checks, which the client sends to Archipelago.
+- **Temporary Items** are randomized rewards for your slot that you can use
+  before saving. Rewards for other slots are sent after you save.
+- **Temporary Munny Balance** is the amount you can spend before saving.
+  A bell save queues that amount for Archipelago to confirm as your Munny Balance.
+
+Dying or reloading before a bell discards Temporary Checks and Temporary
+Items and restores the saved balance. Items already delivered by Archipelago
+stay available after death. Keep the client open until Archipelago confirms
+your pending checks. The final boss completion is reported when the goal
+conditions are met.
 
 At the Garden, Cinder, and Monastery doors, inventory sync also clears stale
 key flags for randomized keys the slot has yet to receive.
@@ -83,7 +91,7 @@ room with inventory sync enabled clears the check when the leaf grant has
 already set the pool's flag.
 
 If an early Cinder Key grant has set the key's pickup flag, entering the
-pickup room with inventory sync enabled also clears the pending check.
+pickup room with inventory sync enabled also reports the missing check.
 
 If you receive Soft Tissue early, visit its Forlorn Monastery pickup room
 with the item and inventory sync enabled. The client reports the check
@@ -103,7 +111,7 @@ TestHarness**. The recipient is shown for items sent to another slot.
 If scouting finishes while the dialogue
 is open, close and reopen it to refresh the text. Use `/shop` or `/shops` to see
 the full names and recipients. Rebuild and update both the APWorld and the
-memory bridge to use in-game shop names.
+Memory Bridge to use in-game shop names.
 
 With inventory sync enabled, native field pickup messages show the scouted
 reward once the client has loaded it for the current room. Expect text such
@@ -137,10 +145,28 @@ and save state address, plus the sync state and earned item totals. The bridge
 records planned memory changes, completed writes, and rollbacks. Match the
 `trace=` value across both files. Observations are sampled about once a second.
 
-The client and memory bridge must come from the same release. If **Details**
+The client and Memory Bridge must come from the same release. If **Details**
 reports a bridge version mismatch, install the matching APWorld and bridge
 binaries, then restart the Archipelago Launcher and bridge. If you use the
 startup proxy, restart Momodora to reload the bridge.
+
+### Temporarily switch to a vanilla save
+
+Gameplay sync is on when the Launcher client starts. For a local vanilla
+check, close any active menus and dialogue, enter `/gameplay_sync off`, and
+wait for confirmation before leaving the Archipelago save. The Launcher
+restores active shop and pickup overrides, then stops Memory Bridge reads,
+writes, and new in-game notifications. The room connection stays open.
+
+If the client reports a cleanup failure, gameplay sync is still off.
+Close any active menus and retry `/gameplay_sync off`, or restart Momodora
+while keeping the Launcher paused before loading the vanilla save. Use a
+separate save. Turning off gameplay sync does not undo items already written
+to the Archipelago save.
+
+Return to the Archipelago save before entering `/gameplay_sync on`. The
+first poll takes a fresh snapshot. Temporary Checks from before the pause
+are discarded, and pending checks remain queued for Archipelago.
 
 ## In-game notifications
 
@@ -169,7 +195,7 @@ Use `/toast test` to check the overlay without a room, or `/toast off` and
 `/toast on` to control item toasts. The client sends notifications only to
 the game's loopback endpoint at `127.0.0.1:43808`.
 
-## Momodora RUtM AP Tracker
+## Momodora RUtM Archipelago Tracker
 
 Use **Open Map** in the launcher or type `/map`. In portrait orientation, the
 map appears above the collapsed **Player info** and **Item checks** panels.

@@ -1,8 +1,9 @@
-"""Launcher registration appended to the upstream momo4 world initializer."""
+"""Register the Momodora player client in the Archipelago Launcher. The packager appends the registration import to the upstream APWorld."""
 from ..LauncherComponents import Component, Type, components, launch
 
 
 def launch_momodora_client(*args):
+    """Start the client through Archipelago's Launcher process helper."""
     from .archipelago_client import run
     launch(run, name="MomodoraRUtMClient", args=args)
 

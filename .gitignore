@@ -14,5 +14,4 @@ memory-helper/.build/
 
 /AGENTS.local.md
 
-python-client/MomodoraAP.zip
-python-client/Momodora-Beta.zip
+/python-client/*.zip

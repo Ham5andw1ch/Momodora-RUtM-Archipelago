@@ -22,7 +22,7 @@ Close the server normally to end a test.
 
 For a Save Sync test, add `save_sync: true` to the Momodora options in the
 staged `MomodoraTest.yaml` before generating. Pick up the first Bellflower
-and verify the panel shows a check waiting for a bell and the vanilla
+and verify the panel shows a Temporary Check and the vanilla
 Bellflower disappears after the pickup dialogue. Die before saving and
 verify the pickup reappears and TestHarness has received nothing.
 Pick it up again in the same game session after respawning, save at a bell,

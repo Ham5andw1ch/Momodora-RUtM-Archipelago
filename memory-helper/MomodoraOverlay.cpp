@@ -1,3 +1,7 @@
+// Render Archipelago notifications on the game's Direct3D 9 device and install the
+// pickup icon in the supported texture atlas. Calls to the original D3DX library
+// continue through its exports.
+
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
@@ -23,6 +27,7 @@ FARPROC OriginalExport(const char *name);
 
 #include "ArchipelagoIcon.h"
 
+// Replace a reserved atlas cell and signal readiness to the Memory Bridge.
 void InstallPickupIcon(const void *data, UINT size, IDirect3DTexture9 *texture)
 {
     constexpr UINT AtlasPngSize = 59526;
@@ -97,6 +102,7 @@ INIT_ONCE socketOnce = INIT_ONCE_STATIC_INIT;
 std::deque<Toast> toasts;
 INIT_ONCE hookOnce = INIT_ONCE_STATIC_INIT;
 
+// Open a nonblocking loopback socket so the rendering thread never waits for a toast.
 BOOL CALLBACK BindToastSocket(PINIT_ONCE, PVOID, PVOID *)
 {
     WSADATA data;
@@ -122,6 +128,7 @@ BOOL CALLBACK BindToastSocket(PINIT_ONCE, PVOID, PVOID *)
     return TRUE;
 }
 
+// Translate the text and optional RGB spans from one bounded datagram.
 bool ParseToast(const char *packet, const char *end, Toast &toast)
 {
     constexpr int prefixSize = 6;
@@ -155,6 +162,7 @@ bool ParseToast(const char *packet, const char *end, Toast &toast)
     return !toast.text.empty();
 }
 
+// Limit socket processing per frame so bursts cannot stall rendering.
 void ReceiveToasts(ULONGLONG now)
 {
     StartOverlayListener();
@@ -241,7 +249,7 @@ void DrawToasts(IDirect3DDevice9 *device)
     {
         if (toasts.size() == MaxToasts)
             toasts.pop_front();
-        toasts.push_back({"Momodora Archipelago v" MOMODORA_MOD_VERSION " is running",
+        toasts.push_back({"Momodora RUtM Archipelago v" MOMODORA_MOD_VERSION " is running",
             {{0, DefaultTextColor}}, now});
         startupToastPending = false;
     }
@@ -277,6 +285,7 @@ void DrawToasts(IDirect3DDevice9 *device)
     device->EndScene();
 }
 
+// Draw the notification layer immediately before the original frame presentation.
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9 *device, const RECT *source,
     const RECT *destination, HWND window, const RGNDATA *dirty)
 {
@@ -285,6 +294,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9 *device, const RECT *source,
     return originalPresent(device, source, destination, window, dirty);
 }
 
+// Rebuild ImGui texture resources around a Direct3D device reset.
 HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9 *device, D3DPRESENT_PARAMETERS *parameters)
 {
     if (device == gameDevice && imgui)
@@ -295,6 +305,7 @@ HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9 *device, D3DPRESENT_PARAMETERS 
     return originalReset(device, parameters);
 }
 
+// Install the Present and Reset callbacks once for the game's device.
 BOOL CALLBACK HookDevice(PINIT_ONCE, PVOID parameter, PVOID *)
 {
     auto *device = static_cast<IDirect3DDevice9 *>(parameter);
@@ -329,6 +340,7 @@ FARPROC OriginalExport(const char *name)
 
 } // namespace
 
+// Initialize the notification socket once for this process.
 extern "C" void StartOverlayListener()
 {
     InitOnceExecuteOnce(&socketOnce, BindToastSocket, nullptr, nullptr);

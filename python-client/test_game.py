@@ -1,11 +1,13 @@
 import asyncio
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 import game
+from bridge import BridgeError, GameplaySync
 
 
 class LocalhostTests(unittest.IsolatedAsyncioTestCase):
@@ -251,3 +253,49 @@ class MunnySyncTests(unittest.IsolatedAsyncioTestCase):
         await sync.poll(bridge)
         self.assertEqual(sync.balance, 5)
         self.assertEqual(send.await_count, 2)
+
+
+class GameplaySyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pause_drains_the_active_bridge_session(self):
+        events = []
+
+        @asynccontextmanager
+        async def connect():
+            events.append("opened")
+            try:
+                yield object()
+            finally:
+                events.append("closed")
+
+        async def cleanup(open_bridge):
+            async with open_bridge():
+                events.append("cleanup")
+
+        sync = GameplaySync(connect)
+        async with sync.open_game():
+            pause = asyncio.create_task(sync.set_enabled(False, cleanup))
+            await asyncio.sleep(0)
+            self.assertEqual(events, ["opened"])
+        await pause
+        self.assertEqual(events, ["opened", "closed", "opened", "cleanup", "closed"])
+
+        with self.assertRaisesRegex(BridgeError, "Gameplay sync is off"):
+            async with sync.open_game():
+                self.fail("A paused session reached the bridge")
+        self.assertEqual(events[-1], "closed")
+        self.assertEqual(events.count("opened"), 2)
+
+        await sync.set_enabled(True, cleanup)
+        async with sync.open_game():
+            self.assertEqual(events[-1], "opened")
+
+    async def test_failed_cleanup_leaves_bridge_gate_closed(self):
+        async def cleanup(_):
+            raise BridgeError("Close the shop")
+
+        sync = GameplaySync()
+        with self.assertRaisesRegex(BridgeError, "Close the shop"):
+            await sync.set_enabled(False, cleanup)
+        with self.assertRaisesRegex(BridgeError, "Gameplay sync is off"):
+            async with sync.open_game():
+                self.fail("A failed cleanup reopened the bridge")

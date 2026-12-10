@@ -1,6 +1,6 @@
-# Momodora Progress Map notices
+# Momodora RUtM Archipelago Tracker notices
 
-The browser interface was written for MomodoraStandalone. PopTracker informed
+The browser interface was written for Momodora RUtM Archipelago. PopTracker informed
 its feature design. We credit anonymous-heap for their work on the Castlevania:
 Aria of Sorrow randomizer, which inspired this tracker.
 

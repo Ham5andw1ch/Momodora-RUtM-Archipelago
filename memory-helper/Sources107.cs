@@ -1,3 +1,7 @@
+// Version-specific lookup tables for the Steam 1.07 executable. Python and the bridge
+// share source IDs, while this file maps them to save or shop storage, rooms, and
+// pickup presentation.
+
 using System;
 
 namespace Momodora.Memory
@@ -41,6 +45,7 @@ namespace Momodora.Memory
             15, 16, 17,
         };
 
+        // Find the native dialogue table offset for a field source.
         public static int PickupStringOffset(int source)
         {
             if (source < 0 || source >= PickupStrings.Length || PickupStrings[source] < 0)
@@ -48,12 +53,14 @@ namespace Momodora.Memory
             return PickupStringOffsets[PickupStrings[source]];
         }
 
+        // Provide the expected native string key for validating a dialogue slot.
         public static string PickupStringKey(int offset) =>
             offset == VitalityHpSuffixOffset ? "sys_dia37" :
             PickupStringKeys[Array.IndexOf(PickupStringOffsets, offset)];
 
         // Each row contains the vanilla frame followed by the frame-value RVAs
         // passed to dialogPushEmoji by pickups sharing this dialogue key.
+        // Identify the native pickup art associated with this dialogue offset.
         internal static int[] PickupFrames(int offset)
         {
             switch (offset)
@@ -282,6 +289,7 @@ namespace Momodora.Memory
 
         internal static int FieldOffset(int index) => Sources[index].Offset;
 
+        // Resolve a source through the save or shop pointer chain selected by the table.
         internal static long Address(GameMemory game, int index)
         {
             if (index < 0 || index >= Sources.Length)

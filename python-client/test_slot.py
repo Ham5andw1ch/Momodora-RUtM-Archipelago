@@ -7,7 +7,7 @@ import sys
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from game import GAME
+from constants import GAME
 
 EQUIPMENT = ("Bellflower - Sacred Ordalia Grove", "Astral Charm", "Bellflower - Karst City")
 COUNTERS = ("Magnet Stone", "Shop - Crystal Seed", "Shop - Faerie Tear", "Shop - Ring of Candor")
@@ -16,11 +16,13 @@ GROUPS = {"@equipment": EQUIPMENT, "@counters": COUNTERS, "@all": EQUIPMENT + CO
 
 class TestSlot:
     def __init__(self, socket):
+        """Keep one packet iterator so status, scouts, and checks share the same history."""
         self.socket = socket
         self.packets = self.read_packets()
         self.received = []
 
     async def read_packets(self):
+        """Collect item replay while yielding packets to the command waiting for them."""
         async for message in self.socket:
             for packet in json.loads(message):
                 if packet["cmd"] == "ReceivedItems":
@@ -32,9 +34,11 @@ class TestSlot:
                 yield packet
 
     async def send(self, command, **fields):
+        """Send a single request in Archipelago's packet-list envelope."""
         await self.socket.send(json.dumps([{"cmd": command, **fields}]))
 
     async def wait_for(self, command, predicate=lambda packet: True):
+        """Wait for the relevant reply while surfacing protocol errors and timeouts."""
         async with asyncio.timeout(10):
             async for packet in self.packets:
                 if packet["cmd"] == "ConnectionRefused":
@@ -46,6 +50,7 @@ class TestSlot:
         raise RuntimeError(f"Server disconnected while waiting for {command}.")
 
     async def join(self, slot, password, *, observer=False):
+        """Authenticate the fixture slot and load IDs and names used in the output."""
         info = await self.wait_for("RoomInfo")
         await self.send("Connect", game=GAME, name=slot, password=password,
                         version=info["version"], uuid=str(uuid4()),
@@ -64,6 +69,7 @@ class TestSlot:
         self.items = {item: name for name, item in package["item_name_to_id"].items()}
 
     def status(self):
+        """Display the play slot's confirmed checks and received items by name."""
         return {
             "checked_locations": [self.describe(location) for location in sorted(self.checked)],
             "missing_locations": len(self.missing),
@@ -76,10 +82,12 @@ class TestSlot:
         }
 
     def describe(self, location):
+        """Show one fixture location with its observed checked state."""
         return {"id": location, "location": self.locations.get(location, str(location)),
                 "checked": location in self.checked}
 
     def resolve(self, selector):
+        """Resolve a fixture selector to a location enabled for this slot."""
         locations = self.checked | self.missing
         if selector.isdecimal() and int(selector) in locations:
             return int(selector)
@@ -89,6 +97,7 @@ class TestSlot:
         raise ValueError(f"No location in this slot matches {selector!r}. Run list to see valid locations.")
 
     async def scout(self, locations):
+        """Read placements without creating hints so scenario validation leaves the room alone."""
         await self.send("LocationScouts", locations=locations, create_as_hint=0)
         packet = await self.wait_for("LocationInfo")
         contents = {entry["location"]: entry for entry in packet["locations"]}
@@ -100,6 +109,7 @@ class TestSlot:
         ]
 
     async def check(self, locations):
+        """Send missing checks and wait for the server to confirm them before returning."""
         pending = set(locations) - self.checked
         if pending:
             await self.send("LocationChecks", locations=sorted(pending))
@@ -113,6 +123,7 @@ class TestSlot:
 
 
 async def run(args, password):
+    """Use observer mode for status and the harness slot for scenario operations."""
     from websockets.asyncio.client import connect
 
     address = args.address if "://" in args.address else f"ws://{args.address}"
@@ -147,6 +158,7 @@ async def run(args, password):
 
 
 def main():
+    """Parse fixture commands and report their results as JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--address", default="ws://127.0.0.1:38281")
     parser.add_argument("--slot", help="Defaults to TestHarness for checks or MomodoraTest for status.")

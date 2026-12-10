@@ -1,4 +1,5 @@
 """Build the managed bridge and native Windows startup proxy."""
+import argparse
 import hashlib
 from pathlib import Path
 import shutil
@@ -13,10 +14,12 @@ IMGUI_URL = f"https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v{VERSI
 
 
 def run(command, cwd):
+    """Run a build command from its expected source directory and stop on failure."""
     subprocess.run([str(part) for part in command], cwd=cwd, check=True)
 
 
 def find_compiler(*names):
+    """Select the first installed candidate for the required tool."""
     for name in names:
         compiler = shutil.which(name)
         if compiler:
@@ -25,6 +28,7 @@ def find_compiler(*names):
 
 
 def ensure_imgui(build_dir):
+    """Reuse the versioned source cache or verify the pinned archive before extracting it."""
     imgui = build_dir / f"imgui-{VERSION}"
     if (imgui / "imgui.cpp").is_file():
         return imgui
@@ -44,23 +48,30 @@ def ensure_imgui(build_dir):
 
 
 def build_host(memory_dir, host_output):
+    """Compile the managed host with Mono or csc and embed the release version."""
     output_arg = host_output.relative_to(memory_dir).as_posix()
+    # Both compilers build the same host, including the GameMemory partial classes.
+    sources = [
+        "MemoryHost.cs", "GameMemory.cs", "GameMemory.Shops.cs",
+        "GameMemory.PickupLabels.cs", "GameMemory.LabelBuffers.cs", "Sources107.cs",
+    ]
     mcs = shutil.which("mcs")
     if mcs:
         command = [mcs, "-sdk:4.6", "-target:exe", "-warnaserror",
                    "-resource:../VERSION,Momodora.Version", f"-out:{output_arg}",
-                   "MemoryHost.cs", "GameMemory.cs", "Sources107.cs"]
+                   *sources]
     else:
         csc = shutil.which("csc")
         if not csc:
             raise SystemExit("Required C# compiler not found: install Mono mcs or .NET csc")
         command = [csc, "/nologo", "/target:exe", "/warnaserror",
                    "/resource:../VERSION,Momodora.Version", f"/out:{output_arg}",
-                   "MemoryHost.cs", "GameMemory.cs", "Sources107.cs"]
+                   *sources]
     run(command, memory_dir)
 
 
 def build_loader(memory_dir, output_dir):
+    """Compile the Win32 DLL for the game's 32-bit Direct3D process."""
     gcc = find_compiler("i686-w64-mingw32-gcc", "i686-w64-mingw32-gcc.exe", "gcc", "gcc.exe")
     gxx = find_compiler("i686-w64-mingw32-g++", "i686-w64-mingw32-g++.exe", "g++", "g++.exe")
     for compiler in (gcc, gxx):
@@ -90,14 +101,20 @@ def build_loader(memory_dir, output_dir):
 
 
 def main():
+    """Create the shared output layout and select the requested build targets."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host-only", action="store_true", help="Build only the C# bridge host")
+    args = parser.parse_args()
+
     memory_dir = Path(__file__).resolve().parent
     output_dir = memory_dir / "out"
     host_dir = output_dir / "MomodoraBridge"
     host_dir.mkdir(parents=True, exist_ok=True)
     build_host(memory_dir, host_dir / "Momodora.MemoryHost.exe")
-    build_loader(memory_dir, output_dir)
     print(host_dir / "Momodora.MemoryHost.exe")
-    print(output_dir / "d3dx9_43.dll")
+    if not args.host_only:
+        build_loader(memory_dir, output_dir)
+        print(output_dir / "d3dx9_43.dll")
 
 
 if __name__ == "__main__":

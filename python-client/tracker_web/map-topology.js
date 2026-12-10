@@ -1,3 +1,6 @@
+// Infer room shapes and exits from the packaged map art. Wide seams join tiles into a
+// single shape, while doorway seams connect separate shapes.
+
 // The source art uses white walls, gray doorposts, and a gold save bell.
 const sourceAreas = new Map([
   ["#009321", "Sacred Ordalia Grove"],
@@ -11,6 +14,7 @@ const sourceAreas = new Map([
   ["#df2424", "Castle bridge"],
 ]);
 
+// Build tile and room graphs and anchor known game room IDs to their shapes.
 function mapTopology({colors, pieces}, knownRooms) {
   const tiles = new Map();
   for (const [left, top, rectangles] of pieces) {
@@ -30,6 +34,7 @@ function mapTopology({colors, pieces}, knownRooms) {
     });
   }
 
+  // Classify one tile edge using the wall opening and doorpost colors in the source art.
   function opening(edge) {
     const open = color => sourceAreas.has(color);
     if (edge.slice(1, 7).every(open)) return "wide";
@@ -82,6 +87,7 @@ function mapTopology({colors, pieces}, knownRooms) {
     }
   }
 
+  // Measure distance through green rooms to distinguish two areas that share a source color.
   function greenDistances(rooms) {
     const queue = rooms.map(room => tiles.get(knownRooms[room]?.join(","))?.group.key).filter(Boolean);
     const distances = new Map(queue.map(key => [key, 0]));

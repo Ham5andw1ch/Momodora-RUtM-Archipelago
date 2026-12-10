@@ -1,10 +1,11 @@
-"""Build all MomodoraStandalone artifacts from the repository root."""
+"""Build all Momodora RUtM Archipelago artifacts from the repository root."""
 from pathlib import Path
 import subprocess
 import sys
 
 
 def main():
+    """Build the native artifacts first so packaging can embed the same bridge in both outputs."""
     project = Path(__file__).resolve().parent
     memory_build = project / "memory-helper" / "build_artifacts.py"
     package_build = project / "python-client" / "build_apworld.py"

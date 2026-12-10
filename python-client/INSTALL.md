@@ -1,6 +1,8 @@
-# Momodora Archipelago beta setup
+# Install Momodora RUtM Archipelago
 
-Use the Steam build of Momodora: Reverie Under the Moonlight **1.07** and extract the release ZIP. Use **Install APWorld** in the Archipelago Launcher to install or replace `momo4.apworld`, then restart the Launcher.
+You need the Steam build of Momodora: Reverie Under the Moonlight **1.07**, the Archipelago Launcher, and your room address and slot name.
+
+Extract the release ZIP. In the Archipelago Launcher, choose **Install APWorld** and select `momo4.apworld`, then restart the Launcher. Use the APWorld, proxy, and bridge from the same ZIP so their versions match.
 
 ## Install the startup proxy and overlay
 
@@ -11,7 +13,7 @@ Use the Steam build of Momodora: Reverie Under the Moonlight **1.07** and extrac
 
 ## Play
 
-Start Momodora. The proxy starts the bridge automatically. Open **Momodora RUtM Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
+Start Momodora. The proxy starts the bridge automatically. Open **Momodora RUtM Client** in the Archipelago Launcher, connect to your room with your slot name, and load a save or start a new game. Follow any action shown below the connection line. When connected to a Save Sync room, save at a bell to move temporary checks into the pending checks the client sends to Archipelago. The client restores the room's inventory automatically and keeps confirmed checks when you change saves. Save at a bell to persist inventory changes. Back up your saves before playing and disconnect before using a save you want to keep separate.
 
 Open **Details** in the client to see the save and inventory sync state, bridge build, and diagnostics. If you started the bridge manually and it says it is read-only, restart it with `--write`.
 

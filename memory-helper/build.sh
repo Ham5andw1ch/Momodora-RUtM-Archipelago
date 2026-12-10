@@ -1,6 +1,5 @@
 #!/bin/sh
+# Build the managed Memory Bridge without rebuilding the native DLL.
 set -eu
 cd "$(dirname "$0")"
-mkdir -p out/MomodoraBridge
-mcs -sdk:4.6 -target:exe -warnaserror -resource:../VERSION,Momodora.Version \
-    -out:out/MomodoraBridge/Momodora.MemoryHost.exe MemoryHost.cs GameMemory.cs Sources107.cs
+exec python3 build_artifacts.py --host-only

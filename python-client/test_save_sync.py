@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 import game
+from bridge import GameplaySync
 
 
 def load_gameplay():
@@ -33,7 +34,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.ctx = SimpleNamespace(
             world_settings={"save_sync": 1}, slot=1, server=True, base_offset=100,
-            room_scope=lambda: ("room", 0, 1), sync_inventory=True,
+            room_scope=lambda: ("room", 0, 1), gameplay_sync=GameplaySync(self.open_bridge),
             missing_locations={100, 108, 183}, checked_locations=set(),
             earned_items=lambda: [], send_msgs=AsyncMock(), toast_location=lambda location: None,
             locations_info={100: SimpleNamespace(item=105, player=2, flags=1), 108: SimpleNamespace(item=104, player=1)},
@@ -47,16 +48,13 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.watcher.report = self.reports.append
         self.game = AsyncMock()
         self.pickup_response = None
-        bridge = patch.object(gameplay, "open_game", self.open_bridge)
-        bridge.start()
-        self.addCleanup(bridge.stop)
 
     @asynccontextmanager
     async def open_bridge(self):
         yield self.game
 
     async def poll(self, *, saves=2, deaths=0, health=5, sources="", loaded=True, process=123, munny=40, room=25, room_sources="0"):
-        payload = f"{room}|{saves}|{deaths}|{health}|0|False|0|0|{sources}|0|{room_sources}|0|{process}"
+        payload = f"{room}|{saves}|{deaths}|{health}|0|False|{sources}|0|{room_sources}|0|{process}"
         replies = {"in-game": str(loaded), "gameplay": payload, "shop-stock": "",
                    "gameplay save-sync": f"{payload}|{munny}",
                    f"restore-munny {munny} {deaths} 40 {process} {saves}": "True"}
@@ -86,17 +84,52 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((command, room, source, icon), ("pickup-labels", "25", "0", "-1"))
         self.assertEqual(b64decode(encoded).decode(), "Got (Progression) Astral Charm for TestHarness")
 
-        self.ctx.sync_inventory = False
-        await self.poll()
+        await self.ctx.gameplay_sync.set_enabled(False, self.watcher.pause)
         self.game.request.assert_any_await("pickup-labels -1")
+        self.game.request.reset_mock()
+        await self.poll(sources="0")
+        self.game.request.assert_not_awaited()
+        self.assertFalse(self.watcher.temporary_checks)
+
+        await self.ctx.gameplay_sync.set_enabled(True, self.watcher.pause)
+        await self.poll(sources="0")
+        self.game.request.assert_any_await("gameplay")
+        self.assertFalse(self.watcher.temporary_checks)
+
+    async def test_pause_restores_shop_before_allowing_vanilla_play(self):
+        self.watcher.shop_stock[8] = (3, 19, "label", False)
+        self.watcher.shop_process = 123
+        self.watcher.temporary_checks.add(108)
+        self.watcher.pending_checks.add(100)
+        self.watcher.linked_death = "TestHarness"
+        self.game.request.side_effect = lambda request: "123" if request == "pid" else "True"
+
+        await self.ctx.gameplay_sync.set_enabled(False, self.watcher.pause)
+
+        self.game.request.assert_any_await("shop-set 8 19 3")
+        self.game.request.assert_any_await("shop-clear 19")
+        self.assertFalse(self.watcher.shop_stock)
+        self.assertFalse(self.watcher.temporary_checks)
+        self.assertEqual(self.watcher.pending_checks, {100})
+        self.assertIsNone(self.watcher.linked_death)
+
+    async def test_pause_skips_shop_writes_after_process_restart(self):
+        self.watcher.shop_stock[8] = (3, 19, "label", False)
+        self.watcher.shop_process = 123
+        self.game.request.return_value = "456"
+
+        await self.ctx.gameplay_sync.set_enabled(False, self.watcher.pause)
+
+        self.game.request.assert_awaited_once_with("pid")
+        self.assertFalse(self.watcher.shop_stock)
 
     async def test_native_pickup_text_reports_deferred_bridge_write_once(self):
         self.game.request.side_effect = lambda request: (
             "False|" if request.startswith("pickup-labels ") else
-            {"in-game": "True", "gameplay": "25|2|0|5|0|False|0|0||0|0|0|123",
-             "gameplay save-sync": "25|2|0|5|0|False|0|0||0|0|0|123|40"}.get(request, "True")
+            {"in-game": "True", "gameplay": "25|2|0|5|0|False||0|0|0|123",
+             "gameplay save-sync": "25|2|0|5|0|False||0|0|0|123|40"}.get(request, "True")
         )
-        sample = gameplay.Snapshot.parse("25|2|0|5|0|False|0|0||0|0|0|123")
+        sample = gameplay.Snapshot.parse("25|2|0|5|0|False||0|0|0|123")
 
         await self.watcher.update_pickup_labels(self.game, sample)
         await self.watcher.update_pickup_labels(self.game, sample)
@@ -105,7 +138,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_pickup_text_reports_missing_scout_data(self):
         self.ctx.locations_info.pop(100)
-        sample = gameplay.Snapshot.parse("25|2|0|5|0|False|0|0||0|0|0|123")
+        sample = gameplay.Snapshot.parse("25|2|0|5|0|False||0|0|0|123")
 
         await self.watcher.update_pickup_labels(self.game, sample)
 
@@ -199,7 +232,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.items_received.append(SimpleNamespace(item=104, player=1, location=108))
         self.assertEqual(self.watcher.temporary_items(), [])
 
-    async def test_death_title_and_process_change_discard_only_unsaved_checks(self):
+    async def test_death_title_and_process_change_discard_only_temporary_checks(self):
         for rollback in ({"deaths": 1, "health": 0}, {"loaded": False}, {"process": 456}):
             with self.subTest(rollback=rollback):
                 self.watcher.reset_world(self.ctx.room_scope())
@@ -207,7 +240,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
                 await self.poll(sources="0")
                 self.watcher.queue_check(8)
                 await self.poll(**rollback)
-                self.assertFalse(self.watcher.unsaved_checks)
+                self.assertFalse(self.watcher.temporary_checks)
                 self.assertFalse(self.watcher.shop_sold_out(108))
                 self.assertFalse(self.watcher.temporary_items())
         self.ctx.send_msgs.assert_not_awaited()
@@ -215,19 +248,19 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_bell_after_death_sends_queue_when_death_counter_resets(self):
         await self.poll(deaths=1)
         await self.poll(deaths=1, sources="0")
-        self.assertEqual(self.watcher.unsaved_checks, {100})
+        self.assertEqual(self.watcher.temporary_checks, {100})
         self.ctx.send_msgs.assert_not_awaited()
 
         await self.poll(saves=3, deaths=0, sources="0")
 
-        self.assertFalse(self.watcher.unsaved_checks)
+        self.assertFalse(self.watcher.temporary_checks)
         self.ctx.send_msgs.assert_awaited_once_with([{"cmd": "LocationChecks", "locations": [100]}])
 
     async def test_death_counter_reset_without_bell_discards_queue(self):
         await self.poll(deaths=1)
         await self.poll(deaths=1, sources="0")
         await self.poll(deaths=0)
-        self.assertFalse(self.watcher.unsaved_checks)
+        self.assertFalse(self.watcher.temporary_checks)
         self.ctx.send_msgs.assert_not_awaited()
 
     async def test_default_sends_checks_before_saving(self):
@@ -280,7 +313,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(inventory, {})
         self.ctx.send_msgs.assert_not_awaited()
 
-    async def test_munny_and_purchase_are_banked_at_bell_after_respawn(self):
+    async def test_munny_and_purchase_are_saved_at_bell_after_respawn(self):
         sync = game.MunnySync(0, 1, self.ctx.send_msgs, save_sync=True)
         self.ctx.munny = sync
         sync.receive("Retrieved", {"keys": {sync.key: 40}})
@@ -295,7 +328,7 @@ class SaveSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.poll(munny=42, deaths=1, health=0)
         await self.poll(munny=100, deaths=1)
         self.game.request.assert_any_await("restore-munny 100 1 40 123 2")
-        self.assertFalse(self.watcher.unsaved_checks)
+        self.assertFalse(self.watcher.temporary_checks)
         self.ctx.send_msgs.assert_not_awaited()
 
         await self.poll(munny=47, deaths=1)

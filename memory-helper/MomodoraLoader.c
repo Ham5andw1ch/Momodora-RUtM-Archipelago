@@ -1,3 +1,6 @@
+// Entry point for the Windows DLL loaded beside Momodora. It starts the Memory Bridge
+// for the supported game and initializes the native notification listener.
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <wchar.h>
@@ -5,6 +8,7 @@
 
 void StartOverlayListener(void);
 
+// Resolve the bundled host relative to the DLL and bind its lifetime to the game process.
 static DWORD WINAPI start_bridge(LPVOID module)
 {
     wchar_t game[MAX_PATH];
@@ -66,6 +70,7 @@ static DWORD WINAPI start_bridge(LPVOID module)
     return 0;
 }
 
+// Defer startup to a worker so process creation happens outside the loader lock.
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)reserved;

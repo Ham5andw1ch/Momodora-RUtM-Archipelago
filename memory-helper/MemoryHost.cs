@@ -1,3 +1,7 @@
+// Loopback console host for the Memory Bridge. It negotiates the client version,
+// attaches to the game as requests arrive, and translates line commands into GameMemory
+// calls.
+
 using System;
 using System.Globalization;
 using System.Collections.Generic;
@@ -12,6 +16,7 @@ using Momodora.Memory;
 internal static class MemoryHost
 {
     private const int Port = 43807;
+    // Read the build's embedded release version for the handshake.
     private static readonly string Version = ReadVersion();
     private static readonly string Greeting = $"momodora-memory/2 {Version}";
 
@@ -23,6 +28,7 @@ internal static class MemoryHost
 
     private static readonly string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "inventory-bridge.log");
 
+    // Write optional diagnostics without making audit availability a game requirement.
     private static void Audit(string message)
     {
         try
@@ -37,6 +43,7 @@ internal static class MemoryHost
         catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
     }
 
+    // Parse host flags, bind loopback, and serve clients until the configured parent exits.
     private static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -108,6 +115,7 @@ internal static class MemoryHost
         }
     }
 
+    // Require the version handshake before accepting commands on this connection.
     private static void Serve(Stream stream, bool writable, int? parentId)
     {
         using (var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true))
@@ -138,6 +146,8 @@ internal static class MemoryHost
                             writer.WriteLine($"ok\t{writable}|{typeof(MemoryHost).Module.ModuleVersionId:D}");
                             continue;
                         }
+                        // bridge-info is available before the player starts the game.
+                        // Other requests attach on demand and reopen stale handles.
                         if (game == null || !game.IsRunning)
                         {
                             game?.Dispose();
@@ -158,7 +168,8 @@ internal static class MemoryHost
                     {
                         var message = error.Message.Replace('\r', ' ').Replace('\n', ' ');
                         if (request.StartsWith("reconcile ", StringComparison.Ordinal) ||
-                            request.StartsWith("trim-inventory ", StringComparison.Ordinal))
+                            request.StartsWith("trim-inventory ", StringComparison.Ordinal) ||
+                            request.StartsWith("clear-garden-key-flag ", StringComparison.Ordinal))
                             Audit($"trace={trace} request={request} error={message}");
                         writer.WriteLine("error\t" + message);
                     }
@@ -171,6 +182,7 @@ internal static class MemoryHost
         }
     }
 
+    // Decode the line protocol and route each validated request to its game operation.
     private static string Execute(GameMemory game, string request, Action<string> audit)
     {
         switch (request)
@@ -199,6 +211,13 @@ internal static class MemoryHost
             if (int.TryParse(fields[4], out var process) && double.TryParse(fields[5], out var saves))
                 return game.RestoreMunny(expectedMunny, deaths, munny, process, saves).ToString();
         }
+
+        if (fields.Length == 5 && fields[0] == "clear-garden-key-flag" &&
+            int.TryParse(fields[1], out var expectedProcess) &&
+            double.TryParse(fields[2], out var expectedSaves) &&
+            double.TryParse(fields[3], out var expectedDeaths) &&
+            int.TryParse(fields[4], out var expectedRoom))
+            return game.ClearGardenKeyFlag(expectedProcess, expectedSaves, expectedDeaths, expectedRoom, audit).ToString();
 
         if (fields.Length >= 2 && fields[0] == "pickup-labels" && int.TryParse(fields[1], out var pickupRoom))
         {
@@ -267,13 +286,6 @@ internal static class MemoryHost
             int.TryParse(fields[1], out var itemId) && int.TryParse(fields[2], out var quantity))
             return game.ReconcileItem(itemId, quantity, audit, fields.Length == 4 ? fields[3] : null);
 
-        if (fields.Length == 3 && fields[0] == "replace-bellflower" &&
-            double.TryParse(fields[1], out var beforeRuntime) && double.TryParse(fields[2], out var beforeSaved))
-        {
-            bool changed = game.ReplaceBellflower(beforeRuntime, beforeSaved);
-            audit($"pickup source=0 replace_bellflower={changed}");
-            return changed.ToString();
-        }
         if (fields.Length == 2 && fields[0] == "kill" && int.TryParse(fields[1], out var room))
         {
             game.KillPlayer(room);
