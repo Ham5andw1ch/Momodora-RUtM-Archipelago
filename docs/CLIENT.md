@@ -8,7 +8,7 @@ For the project overview and root build instructions, see the repository [README
 
 Extract `MomodoraAP.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Installation guide](INSTALL.md) for commands and manual launch.
 
-Run `./build.sh` from the repository root on Linux or `build.bat` on Windows to build the bridge, native DirectX proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build requires Python 3, a C# compiler (`mcs` or `csc`), and the 32-bit i686 MinGW-w64 C and C++ compilers on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui archive. The build uses the world source in [apworld/momo4](../apworld/momo4). Pass `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/out/momo4.apworld` and `out/MomodoraAP.zip`; bridge files are placed in `memory-helper/out/` in the same folder structure as the ZIP. The APWorld retains the game identifier and item and location IDs used by existing rooms.
+Configure and build the CMake `release` preset from the repository root. See the [build guide](BUILD.md) for prerequisites, output paths, flags, and tests. The APWorld is built from [apworld/momo4](../apworld/momo4) and retains the game identifier and IDs used by existing rooms.
 
 The Momodora panel appears below the room connection controls and keeps connection, game readiness, and check progress in fixed rows. Gameplay events appear in the client chat. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 
@@ -26,7 +26,7 @@ sending gameplay checks and playing with Save Sync.
 
 ## Startup proxy and overlay
 
-For the Steam 1.07 build, `./memory-helper/build-loader.sh` builds a 32-bit `d3dx9_43.dll` startup proxy using MinGW-w64 and builds the C# bridge. The native proxy loads with the game and starts the bridge without a console window. The bridge stays bound to that game process and stops when it exits. The native launcher runs in the game, and the C# memory manager stays in its own background process.
+For the Steam 1.07 build, use the [release preset](BUILD.md#presets-and-targets) to compile the 32-bit `d3dx9_43.dll` and C# Memory Bridge. The DLL loads with the game and starts the bridge without a console window. The bridge runs in its own background process and exits when the game closes.
 
 1. Close Momodora and any running bridge. In the game directory, rename the original `D3DX9_43.dll` to `MomodoraD3DXOriginal.dll` on first install. Keep that original file there so the proxy can forward calls to it.
 2. Copy `d3dx9_43.dll` and the `MomodoraBridge` folder from the ZIP into the game directory. On upgrades, keep the original DLL backup and replace the proxy and host.

@@ -111,19 +111,20 @@ Incoming DeathLink events are cleared when the room connection changes. An event
 flowchart LR
     World[Local APWorld source]
     Local[Python client modules and tracker web assets]
-    Root[Root build.py]
-    BridgeBuild[memory-helper/build_artifacts.py]
-    BridgeOut[memory-helper/out/]
-    Package[build_apworld.py]
+    Root[CMake release preset and Ninja]
+    Bridge[memory-bridge target]
+    DLL[startup-dll target]
+    Package[APWorld packaging rule]
     Archive[python-client/out/momo4.apworld]
     Release[out/MomodoraAP.zip]
 
-    Root --> BridgeBuild --> BridgeOut
-    Root --> Package
+    Root --> Bridge
+    Root --> DLL
     World -->|world rules and data| Package
     Local --> Package
-    BridgeOut --> Package
+    Bridge --> Package
     Package --> Archive --> Release
+    DLL --> Release
 ```
 
 Edit world rules, IDs, and generation options in [apworld/momo4](../apworld/momo4).
@@ -218,7 +219,14 @@ watcher reports that it is waiting for the placement before sending a label.
 
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
-The repository's `./build.sh` (Linux) and `build.bat` (Windows) invoke the shared root `build.py` orchestrator. It first calls `memory-helper/build_artifacts.py` for the single-file bridge executable and native DirectX startup proxy with the toast overlay, then calls `build_apworld.py` to embed the Python Launcher client and tracker web assets in the APWorld and package that APWorld, the host under `MomodoraBridge/`, the proxy, setup instructions, and licenses in `MomodoraAP.zip`. Running `build_apworld.py` directly also builds the memory artifacts unless `--skip-memory-build` is supplied. Use `--release-output PATH` to change the ZIP path.
+The [CMake release preset](BUILD.md) uses Ninja to compile and package
+the artifacts. The [native CMake targets](../memory-helper/CMakeLists.txt) own compiler
+options, Windows exports, the embedded bridge version, and the checksum-pinned
+Dear ImGui dependency. The [archive rules](../python-client/CMakeLists.txt)
+schedule `build_apworld.py` for each output using explicit binary paths.
+Changing the DLL alone rebuilds the release ZIP without rebuilding the
+APWorld. Changing the bridge rebuilds both archives. The bridge-only preset
+configures without a native C/C++ toolchain.
 
 ## Item Tracker
 

@@ -15,3 +15,5 @@ memory-helper/.build/
 /agent-notes/AGENTS.local.md
 
 /python-client/*.zip
+
+/CMakeUserPresets.json

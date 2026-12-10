@@ -2,8 +2,6 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
-import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -62,26 +60,28 @@ def write_release(output, apworld, host, loader):
 
 
 def main():
-    """Build the native prerequisites if needed and write the two archives."""
+    """Run whichever archive rule the build graph has scheduled."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=CLIENT / "out" / "momo4.apworld")
-    parser.add_argument("--release-output", type=Path, default=PROJECT / "out" / "MomodoraAP.zip",
-                        help="Release ZIP path (default: out/MomodoraAP.zip at the repository root)")
-    parser.add_argument("--skip-memory-build", action="store_true", help=argparse.SUPPRESS)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    apworld = commands.add_parser("apworld", help="Package the maintained Momodora world")
+    apworld.add_argument("--output", type=Path, required=True)
+    apworld.add_argument("--host", type=Path, required=True)
+
+    release = commands.add_parser("release", help="Bundle the player download")
+    release.add_argument("--output", type=Path, required=True)
+    release.add_argument("--apworld", type=Path, required=True)
+    release.add_argument("--host", type=Path, required=True)
+    release.add_argument("--loader", type=Path, required=True)
+
     args = parser.parse_args()
-    if args.release_output.resolve() == args.output.resolve():
-        parser.error("The APWorld and release ZIP must have different paths")
-
-    memory = PROJECT / "memory-helper"
-    host = memory / "out" / "MomodoraBridge" / HOST_NAME
-    loader = memory / "out" / "d3dx9_43.dll"
-    if not args.skip_memory_build:
-        subprocess.run([sys.executable, str(memory / "build_artifacts.py")], check=True)
-
-    write_apworld(args.output, host)
-    write_release(args.release_output, args.output, host, loader)
+    if args.command == "apworld":
+        write_apworld(args.output, args.host)
+    else:
+        if args.output.resolve() == args.apworld.resolve():
+            parser.error("The APWorld and release ZIP must have different paths")
+        write_release(args.output, args.apworld, args.host, args.loader)
     print(args.output)
-    print(args.release_output)
 
 
 if __name__ == "__main__":

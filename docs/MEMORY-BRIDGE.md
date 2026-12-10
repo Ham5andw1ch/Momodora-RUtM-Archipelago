@@ -147,9 +147,7 @@ transition the Launcher leaves the listening host idle.
 | [GameMemory.Shops.cs](../memory-helper/GameMemory.Shops.cs) | Shop stock, temporary tokens, and purchase receipts |
 | [GameMemory.PickupLabels.cs](../memory-helper/GameMemory.PickupLabels.cs) | Room-scoped pickup text and sprite overrides, including restoration of the original values |
 | [GameMemory.LabelBuffers.cs](../memory-helper/GameMemory.LabelBuffers.cs) | Process-lifetime GameMaker text buffers shared by shops and pickups |
-| [build.sh](../memory-helper/build.sh) | Runs the shared build script in host-only mode |
-| [build_artifacts.py](../memory-helper/build_artifacts.py) | Builds the bridge and native `d3dx9_43.dll` proxy/overlay on Linux and Windows |
-| [build-loader.sh](../memory-helper/build-loader.sh) | Linux compatibility wrapper for the full artifact build |
+| [CMakeLists.txt](../memory-helper/CMakeLists.txt) | Compiles the managed bridge, Dear ImGui objects, and 32-bit Windows startup DLL |
 
 The native source comments describe when a request is safe to apply. Follow
 the staged inventory diff through its final pointer and byte checks before
@@ -235,11 +233,20 @@ Live tests are needed to verify pointer lifetimes and game behavior.
 - Keep observations read-only. For mutations, prefer expected-value checks and the existing `MemoryChange` application/rollback path rather than direct writes.
 - The overlay accepts legacy `MOMO1` plain-text toasts and `MOMO2` toasts with inline RGB spans over loopback UDP. Colored spans share the same wrapping and fade as the rest of the toast.
 - The loader opens the overlay's toast socket before starting the bridge so a client can send an attachment toast before the first rendered frame. The overlay queues its own versioned startup toast once, on the first frame it can draw. The build reads the version from [VERSION](../VERSION).
-- The loader and overlay are optional. `build.sh` is the minimum build for the Python Archipelago client and manual bridge workflow.
+- The loader and overlay are optional. The `bridge` preset supplies the executable for the manual bridge workflow.
 
 ## Build
 
-From the repository root, run `./build.sh` on Linux or `build.bat` on Windows to build the bridge, 32-bit Direct3D proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build needs Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 GCC/G++ toolchain available on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui source archive. Generated build products are ignored by Git. The `out/` directory mirrors the ZIP's game install layout: copy its contents beside `MomodoraRUtM.exe`. To build just the C# bridge, run `./build.sh` from this directory on Linux.
+Use the [build guide](BUILD.md) to build and package the native
+artifacts. For just the C# host, run `cmake --preset bridge` and
+`cmake --build --preset bridge` from the repository root. That preset
+requires Ninja and a C# compiler. For both Windows binaries without
+packaging, configure the release preset and build the `memory-bridge`
+and `startup-dll` targets. The DLL uses the i686 MinGW-w64 toolchain
+and the exports in `MomodoraLoader.def`.
+
+Native outputs in `memory-helper/out/` mirror the game install layout in
+the release ZIP. Copy those files beside `MomodoraRUtM.exe` to install them.
 
 ## Launcher diagnostics
 

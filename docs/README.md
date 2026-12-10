@@ -8,27 +8,31 @@ Install the `momo4.apworld` file from the release ZIP with **Install APWorld** i
 
 ## Build
 
-Build from the repository root:
+From the repository root on Linux or Windows, run:
 
 ```sh
-# Linux
-./build.sh
-
-# Windows Command Prompt
-build.bat
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
 ```
 
-The build requires Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 C/C++ toolchain on `PATH`. It downloads and verifies Dear ImGui on the first build, so network access is required. The Momodora APWorld source lives in [apworld/momo4](../apworld/momo4) and builds from this repository alone. Use `--release-output PATH` to change the release ZIP path.
+Install CMake 3.24 or later, Ninja, Python 3, a C# compiler (`mcs` or
+`csc`), and 32-bit i686 MinGW-w64 C and C++ compilers. The release preset
+fetches and verifies Dear ImGui at configure time. See the
+[build guide](BUILD.md) for presets, targets, configuration flags, and
+clean builds.
 
 The build produces:
 
-- `python-client/out/momo4.apworld`, containing the local world rules, Python Launcher client, and tracker web assets.
-- `memory-helper/out/d3dx9_43.dll` and `memory-helper/out/MomodoraBridge/Momodora.MemoryHost.exe`, arranged like the game install layout in the release ZIP.
-- `out/MomodoraAP.zip`, containing the APWorld, Windows bridge, DirectX proxy, setup guide, and notices.
+- `python-client/out/momo4.apworld` with the [local APWorld](../apworld/momo4),
+  Launcher client, and tracker assets.
+- `memory-helper/out/d3dx9_43.dll` and
+  `memory-helper/out/MomodoraBridge/Momodora.MemoryHost.exe` for the game.
+- `out/MomodoraAP.zip`, the player download with the APWorld, Windows binaries,
+  install guide, and notices.
 
-Copy the contents of `memory-helper/out/` into the Momodora install directory to install the bridge and proxy. The APWorld is built separately at `python-client/out/momo4.apworld` for installation in Archipelago.
-
-The Linux build cross-compiles the bridge and proxy for 32-bit Windows; it does not produce Linux game binaries. The Python client itself runs natively on Linux.
+The Linux build targets the same Windows game binaries used under Wine or
+Proton. The Python Launcher client runs on the host.
 
 ## Tests
 
@@ -40,6 +44,7 @@ python3 -m unittest discover -s python-client -p 'test_*.py'
 
 ## Project guides
 
+- [Build guide](BUILD.md) for all build options and outputs.
 - [Codebase map](CODEBASE.md): runtime flow, contracts, and source map.
 - [Memory helper](MEMORY-BRIDGE.md): process memory, bridge protocol, native proxy, and build details.
 - [Python client](CLIENT.md): installation, operation, safety, and diagnostics.
