@@ -22,6 +22,10 @@ namespace Momodora.Memory
         // Verify the native dialogue key before returning the address of its value pointer.
         private long PickupLabelSlot(int offset)
         {
+            // At a known displacement the localization table yields a record
+            // with a tagged key at +0x00 and the value cell at +0x10. The
+            // nested key pointers resolve to the UTF-8 bytes. Verify the tag
+            // and the full expected key including its terminator.
             var table = Follow(0x23782B8, 0xC, 0x0, 0x0);
             var entry = ReadPointer(ReadPointer(table + offset) + 0xC);
             var key = System.Text.Encoding.ASCII.GetBytes(Sources107.PickupStringKey(offset) + "\0");
@@ -71,6 +75,10 @@ namespace Momodora.Memory
             // Vitality has no inventory frame, so reuse the fragment icon.
             item = Math.Min(item, 53);
 
+            // The candidate RVAs were identified as dialogPushEmoji frame
+            // constants. Validate the full observed value cell before changing
+            // only the upper word of its little-endian double. Supported frame
+            // IDs have the same lower word. The other eight bytes stay zero.
             var vanilla = BitConverter.GetBytes((double)frames[0]);
             var replacement = BitConverter.GetBytes((double)item).Skip(4).ToArray();
             var changes = new List<MemoryChange>();
@@ -153,6 +161,9 @@ namespace Momodora.Memory
                     desired.Add(Sources107.VitalityHpSuffixOffset, new byte[0]);
             }
 
+            // The game may recreate the table or replace an entry. If either
+            // the slot or our replacement differs, the saved pointer is stale
+            // and must not be written back into the new game state.
             foreach (var offset in PickupLabels.Keys.ToArray())
             {
                 var change = PickupLabels[offset];

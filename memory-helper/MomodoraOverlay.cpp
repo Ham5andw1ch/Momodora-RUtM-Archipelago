@@ -52,6 +52,9 @@ void InstallPickupIcon(const void *data, UINT size, IDirect3DTexture9 *texture)
         const RECT *, const void *, D3DFORMAT, UINT, const PALETTEENTRY *, const RECT *, DWORD, D3DCOLOR);
     auto load = reinterpret_cast<LoadSurface>(OriginalExport("D3DXLoadSurfaceFromMemory"));
     const RECT source = {0, 0, 22, 13};
+    // Frame 33 is reserved for the AP reward icon. Signal readiness only
+    // after the atlas upload succeeds so the bridge can leave the vanilla
+    // frame in place when the texture or forwarded export differs.
     const RECT target = {102, 66, 124, 79};
     const HRESULT result = load ? load(surface, nullptr, &target, ArchipelagoIconPixels,
         D3DFMT_A8R8G8B8, sizeof(ArchipelagoIconPixels[0]), nullptr, &source, 1, 0) : E_FAIL;

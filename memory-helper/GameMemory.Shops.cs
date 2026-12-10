@@ -24,6 +24,9 @@ namespace Momodora.Memory
         private static readonly int[] ShopTokens = { 19, 20, 29, 30 };
 
         // Find the native item record used to display this token.
+        // The same item-info grid supplies shop strings and inventory defaults.
+        // Shop title and second-page text are string cells at +0x10 and +0x20
+        // inside the 0x60-byte item row. Check both tags before changing pointers.
         private long ShopItemInfo(int token) => Follow(0x23782F4, 0x14, 0) + token * 0x60;
 
         // Decode the title and description and stage their native pointer replacements.
@@ -138,6 +141,9 @@ namespace Momodora.Memory
             var count = ReadInt32(countAddress);
             var capacity = InventoryCapacity(start);
             var inventory = ReadInventory(start, count, capacity);
+            // The native shop treats a stocked item already in inventory as
+            // unavailable. These entries persist only through the dialogue;
+            // the watcher clears them before reading actual purchase receipts.
             var missing = stock.Values.Distinct().Where(token => !inventory.Contains(token)).ToArray();
             if (missing.Length == 0)
                 return true;
@@ -190,6 +196,8 @@ namespace Momodora.Memory
             var count = ReadInt32(header + 4);
             var inventory = ReadInventory(start, count, InventoryCapacity(start));
             var changes = new List<MemoryChange>();
+            // Bought tokens can appear in inventory or equipment. Use a set
+            // so one token represented in both places reports one receipt.
             var receipts = new HashSet<int>();
             var retained = new List<int>();
             int kept = 0;

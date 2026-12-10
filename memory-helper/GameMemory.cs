@@ -41,6 +41,9 @@ namespace Momodora.Memory
 
                 var process = matching[0];
                 var module = process.MainModule;
+                // GameMonitor selects the Steam 1.07 layout using the loaded PE
+                // image size. This is a layout selector, with narrower type and
+                // expected-value checks at the risky write sites below.
                 if (module.ModuleMemorySize != 40222720)
                     throw new InvalidOperationException("Unsupported game build. Expected Momodora 1.07.");
 
@@ -81,7 +84,9 @@ namespace Momodora.Memory
             }
         }
 
-        // Resolve a chain of 32-bit game pointers starting at a module-relative address.
+        // GameMonitor reads these GameMaker real-valued flags from the short
+        // global-state path. SaveState() follows that path farther into loaded
+        // save data. Room is separate: GameMonitor reads it as a direct Int32.
         public bool InConversation => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x670) != 0;
         public bool InventoryOpen => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0xAD0) != 0;
         public bool InGame => ReadDouble(Follow(0x2379600, 0x0, 0x4) + 0x790) != 0;
@@ -89,6 +94,9 @@ namespace Momodora.Memory
         public double SaveCount => ReadDouble(SaveState());
         public double DeathCount => ReadDouble(Follow(0x2371EA8, 0x4) + 0x530);
 
+        // The upstream Munny pointer uses the short global-state path. The live
+        // wallet can change between bell saves, so pair it with life and save
+        // observations before restoring an Archipelago balance.
         private long MunnyAddress() => Follow(0x2379600, 0x0, 0x4) + 0x540;
 
         // Convert the GameMaker numeric value to the integer supported by room storage.
@@ -175,17 +183,27 @@ namespace Momodora.Memory
             return ReadInventory(start, ReadInt32(header + 4), InventoryCapacity(start));
         }
 
+        // Inventory and equipment are separate containers. The five equipped
+        // item IDs include three active slots with a parallel uses array. The
+        // other two have no corresponding entry in the active uses array.
         private const int EquipmentSlotCount = 5;
         private const int ActiveSlotCount = 3;
         private const double UnlimitedUses = -1;
 
+        // GameMonitor follows two sibling list headers. Both have a count at
+        // +0x04 and a pointer to 16-byte GameMaker values at +0x0C. Item ID
+        // i and uses value i form one logical inventory entry.
         private long InventoryUsesHeader() => Follow(0x23782DC, 0x1b0);
 
-        // Resolve a player-owned array and verify its expected slot layout.
+        // The live active-use array is a separate copy of the remaining uses.
+        // A correction to the inventory list alone leaves equipped uses stale.
         private long EquippedUsesSlots() => PlayerArray(0xc60, ActiveSlotCount);
 
         private long EquipmentSlots() => PlayerArray(0x560, EquipmentSlotCount);
 
+        // A GameMaker array value points to an array object, whose +0x04 points
+        // to a dimension record. That record starts with the length and has
+        // the element pointer at +0x04. Check the outer tag and dimension first.
         private long PlayerArray(int offset, int length)
         {
             var player = Follow(0x2371EA8, 0x4);
@@ -367,6 +385,9 @@ namespace Momodora.Memory
                     unequipped.Add(id);
                 }
             }
+            // Room quantities describe entitlements. For managed IDs the game
+            // keeps one list entry per owned item. Stack-like rewards have
+            // their own charge or count fields below.
             // Compact the item array in place. Preserve source indices so the
             // parallel uses array follows the same ordering and replacements.
             var seen = new HashSet<int>();
@@ -410,6 +431,9 @@ namespace Momodora.Memory
             if (room == 99)
                 TrimDoorKeyFlag(changes, counters, "Monastery Key flag", 27, 6, managed, earned);
 
+            // GameMonitor has two addresses for each of these capacities. The
+            // item grid governs live limits and the save field survives reload.
+            // Per-slot remaining uses are handled by the separate uses list.
             var charges = Follow(0x23782F4, 0x14, 0x0);
             TrimCharge(changes, counters, "Bellflower", charges + 0x1c0, state + 0x3f0, 4, earned);
             TrimCharge(changes, counters, "Passiflora", charges + 0x580, state + 0x9d0, 14, earned);
@@ -417,6 +441,9 @@ namespace Momodora.Memory
             if (managed.Contains(34))
                 TrimCounter(changes, counters, "Ivory Bugs", state + 0x3C0, Quantity(earned, 34));
 
+            // A Vitality Fragment is a save counter plus a max-HP change. Trim
+            // the health bonus by the same difficulty-dependent amount that
+            // a grant adds. Cap current HP if the new maximum drops below it.
             var fragmentAddress = state + 0xAE0;
             var vitality = Quantity(earned, 54);
             var current = ReadDouble(fragmentAddress);
@@ -569,6 +596,8 @@ namespace Momodora.Memory
             }
             else if (id == FreshSpringLeaf && addEntry && guard == null)
             {
+                // A permanent spring upgrade also marks the pool interaction
+                // completed. A guarded Temporary Item leaves that flag alone.
                 QueueDouble(changes, Sources107.Address(this, 28), 1);
             }
             else if (id == 37 && (room == 145 || room == 84))
@@ -694,6 +723,9 @@ namespace Momodora.Memory
                 (count == 0 || Read(start, count * 16).SequenceEqual(priorUses));
         }
 
+        // The item-info grid is laid out as six 16-byte values per item.
+        // The fifth value supplies the default/max uses. Real -1 is the
+        // unlimited sentinel, including for already equipped active items.
         private double ItemMaxUses(long grid, int id)
         {
             if (!ItemIds.Contains(id))
@@ -716,7 +748,10 @@ namespace Momodora.Memory
         private bool MatchesMemory(List<MemoryChange> changes) =>
             changes.All(change => Read(change.Address, change.Before.Length).SequenceEqual(change.Before));
 
-        // Apply staged writes and attempt to restore previous bytes if a write fails.
+        // The game runs throughout these writes. Callers compare the original
+        // layout and values immediately beforehand. If Windows reports an I/O
+        // failure, this method tries to restore the attempted spans in reverse
+        // order and reports rollback failures too. This is best-effort recovery.
         private void ApplyChanges(List<MemoryChange> changes, int id, Action<string> audit)
         {
             int attempted = 0;
@@ -746,6 +781,10 @@ namespace Momodora.Memory
         }
 
         // Convert room item quantities into the game's charge capacity.
+        // Replay the native increments mirrored in the upstream Randomizer.
+        // Bellflower gives 3 for the first pickup, then 2 until the current
+        // capacity exceeds 8. Passiflora gives 1 first and 3 thereafter.
+        // Tainted Missive uses the upstream default of 2 per pickup.
         internal static int ChargeCapacity(int id, int quantity)
         {
             int charges = 0;
@@ -796,6 +835,9 @@ namespace Momodora.Memory
         }
 
         // Pointer traversal and exact process-memory I/O primitives.
+        // Begin at the module-relative pointer slot. Each offset belongs to
+        // the object after dereferencing the previous slot. Dereference the
+        // final slot as well. Callers add field offsets to the returned object.
         internal long Follow(int root, params int[] offsets)
         {
             var address = moduleBase + root;
@@ -804,6 +846,8 @@ namespace Momodora.Memory
             return ReadPointer(address);
         }
 
+        // The long form of GameMonitor's global-state path lands on the array
+        // used for persistent counters, pickup flags, and scripted hand-ins.
         private long SaveState() => Follow(0x2379600, 0x0, 0x4, 0x60, 0x4, 0x4);
 
         private void RequireLoadedSave()
@@ -812,7 +856,9 @@ namespace Momodora.Memory
                 throw new InvalidOperationException("Load a game before accessing its live inventory or locations.");
         }
 
-        // Read the game's allocation limit before inspecting or modifying a list.
+        // The bridge interprets the word 16 bytes before the element buffer as
+        // allocated bytes. A nonnegative multiple of the cell size is credible
+        // only within the bridge's sanity limit. Live count comes from the header.
         private int InventoryCapacity(long start)
         {
             var bytes = ReadInt32(start - 0x10);
@@ -826,6 +872,8 @@ namespace Momodora.Memory
             if (count < 0 || count > capacity)
                 throw new InvalidOperationException("Unexpected inventory size.");
 
+            // This reader extracts numeric payloads after checking the list
+            // bounds. The equipment reader additionally checks each value tag.
             var items = new double[count];
             if (count == 0)
                 return items;

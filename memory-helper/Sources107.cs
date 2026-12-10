@@ -30,6 +30,10 @@ namespace Momodora.Memory
             "sys_dia29", "sys_dia30", "sys_dia40", "sys_dia41", "sys_dia44", "sys_dia47", "sys_dia48", "sys_dia49",
             "sys_dia50", "sys_dia51", "sys_dia52", "sys_dia53", "sys_dia54", "sys_dia55", "eri03_dia07", "impnpc_dia08",
         };
+        // Sources use the local AP location ID (network ID minus base offset).
+        // This array maps source IDs to the parallel offset/key arrays above.
+        // -1 means there is no field label mapped here. Shared indices explain
+        // why a native label can be replaced only for an unambiguous pickup.
         private static readonly int[] PickupStrings =
         {
             1, 2, 1, 6, 10, 18, 8, 5,
@@ -106,7 +110,10 @@ namespace Momodora.Memory
             }
         }
 
-        // Location index and terminal offset from the original 1.07 GameMonitor.
+        // Offsets are relative to the loaded save for field flags or to the
+        // live player object for merchant stock. A field double of 1 is a set
+        // flag. A shop double stores an item ID. The original GameMonitor is
+        // the starting point; our source 13 and 14 corrections are called out.
         private static readonly Source[] Sources =
         {
             new Source(false, 0xF0), // 0
@@ -194,7 +201,9 @@ namespace Momodora.Memory
             new Source(false, 0x7C0), // 82
         };
 
-        // Each row is indexed by AP location ID. Shop IDs reuse stock across rooms.
+        // Each row is indexed by local AP location ID. Several room IDs can
+        // map to one persistent source, including stock shared by merchants.
+        // The pickup watcher uses membership to attribute observed flag changes.
         private static readonly int[][] Rooms =
         {
             new[] { 25 }, // 0

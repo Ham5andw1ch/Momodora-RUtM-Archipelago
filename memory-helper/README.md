@@ -156,6 +156,77 @@ the staged inventory diff through its final pointer and byte checks before
 changing a write. For a new snapshot field, update the matching Python
 decoder and this protocol guide together.
 
+## Reading the 1.07 memory layout
+
+The starting reference is the upstream LiveSplit mod's `Mod/GameMonitor.cs`
+Steam 1.07 branch and `Mod/Randomizer.cs` item routines. The upstream checkout
+used to cross-check this map was `6146d45e9898ca97f22e394866cacf3614e1e31a`.
+The pointer paths and item behavior below describe the supported build. Some
+layouts, including the equipped-use array and popup overrides, come from
+this project's subsequent reverse-engineering work.
+
+### Addresses and values
+
+`Follow(root, offsets...)` starts at the loaded module base plus the root
+RVA. It reads a 32-bit pointer, adds the next offset, and repeats, including
+a final dereference. An offset added to its return value selects a field in
+the resolved object. For example, the long save path yields the loaded save
+data. Adding `0xF0` selects the first Bellflower's flag, which is a
+GameMaker double whose set value is `1.0`.
+
+| Location | Interpretation in Steam 1.07 |
+| --- | --- |
+| Module base + `0x237C360` | Direct 32-bit room ID |
+| `Follow(0x2379600, 0, 4)` | Live global state. `+0x540` is Munny, `+0x670` is dialogue, `+0x790` is in-game, and `+0xAD0` is inventory-open. |
+| `Follow(0x2379600, 0, 4, 0x60, 4, 4)` | Loaded save fields. The first double is the save count. The field source table gives the offsets of pickup flags. |
+| `Follow(0x2371EA8, 4)` | Live player state. Current HP starts at `+0x00`, max HP at `+0xA0`, and the death count at `+0x530`. The shop source table gives the offsets of merchant stock IDs in this object. |
+| `Follow(0x23782DC, 0x1AC)` and `Follow(0x23782DC, 0x1B0)` | Parallel inventory ID and remaining-use lists. Header `+0x04` is the count and `+0x0C` points to the first cell. |
+| `Follow(0x23782F4, 0x14, 0)` | Item-info grid. Each item row spans `0x60` bytes. Shop strings sit at `+0x10` and `+0x20`. The default/max-use value is at `+0x40`. |
+
+The list cells used here are 16 bytes. A real value uses the first eight
+bytes for its double and has a zero tag at `+0x0C`. The bridge reads
+preallocated capacity from the word at buffer address minus `0x10`. When
+removing an inventory item, it compacts the ID list and rebuilds the uses list
+from the same retained indices. This preserves spent finite uses. The player
+also holds five equipment IDs and a distinct three-element active-use array.
+Restoring an unlimited-use item can require repairing both its inventory
+uses and its equipped uses to the `-1.0` sentinel. See `f10088e` for the
+equipped-use repair.
+
+Bellflower, Passiflora, and Tainted Missive each have a live capacity in the
+item grid and a capacity in the loaded save. Both fields are reconciled.
+Crest Fragment ownership uses inventory entries plus a saved count. Vitality
+Fragments use a saved count plus a difficulty-dependent max-HP adjustment.
+These are the representations used by the game's item routines and mirrored
+in the upstream mod. Eri's trade and Choir's hand-in use save flags to
+distinguish a consumed item from a missing delivery.
+
+### Evidence for popup overrides
+
+The pickup string map starts from GameMonitor's source-to-dialogue mapping.
+For Bellflower, four compiled frame values at RVAs `0x8DCF40`,
+`0x8DD000`, `0x8DD870`, and `0x8DDD80` decode as a double `4.0` followed
+by two zero words in the installed executable. The Memory Bridge verifies
+the full value cell before replacing its upper double word. The Ivory Bug
+renderer has separate comparison literals at `0x8DFA54` (`sys_dia03`) and
+`0x8DFA77` (`sys_dia11`). The second case renders plain text. The override
+checks the original bytes of both literals before allowing a randomized
+bug popup to take that case. See `ff31cc3`, `ccdd8f9`, and `0c64800`.
+The native proxy separately verifies the pickup icon atlas by its dimensions
+and byte fingerprint before uploading the icon.
+
+### Limits of the checks
+
+The executable check is a PE image-size match of 40,222,720 mapped bytes.
+The bridge then checks assumptions at individual operations, such as array
+types and counts, expected dialogue keys, unchanged bytes, and the current
+room and save. These guards help reject stale observations. The game can
+still run between those checks and the writes, and rollback after a failed
+write is best-effort. Revalidate a changed layout in a disposable save.
+The Python tests exercise the protocol and client decisions with stubs.
+The static executable checks above confirm the stored image and constants.
+Live tests are needed to verify pointer lifetimes and game behavior.
+
 ## Change guide
 
 - A new client operation needs both a request producer in `python-client/game.py` or `python-client/gameplay.py` and a matching parser/dispatch branch in `MemoryHost.cs`.

@@ -25,6 +25,8 @@ static DWORD WINAPI start_bridge(LPVOID module)
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)game_module;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE)
         return 1;
+    // Compare the mapped PE image size used by GameMonitor and GameMemory.
+    // The executable file length is a different value.
     const IMAGE_NT_HEADERS32 *pe = (const IMAGE_NT_HEADERS32 *)(game_module + dos->e_lfanew);
     if (pe->Signature != IMAGE_NT_SIGNATURE ||
         pe->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
