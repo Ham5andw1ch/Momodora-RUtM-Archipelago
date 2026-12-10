@@ -29,3 +29,58 @@ original Momodora Randomizer on which the Archipelago mod was based.
 We also credit Sassyvania for their work on the Momodora Reverie Under the
 Moonlight Maptracker, and anonymous-heap for their work on the Castlevania:
 Aria of Sorrow randomizer, which inspired this tracker.
+
+Third-party licenses and credits
+================================
+
+Dear ImGui
+----------
+
+The Windows overlay includes Dear ImGui. Its license follows in full.
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2025 Omar Cornut
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Momodora RUtM Archipelago Tracker
+---------------------------------
+
+The browser interface was written for Momodora RUtM Archipelago. PopTracker informed
+its feature design. We credit anonymous-heap for their work on the Castlevania:
+Aria of Sorrow randomizer, which inspired this tracker.
+
+We credit Sassyvania for their work on the [Momodora RUtM Maptracker
+pack](https://github.com/sassyvania/Momodora-Reverie-Under-the-Moonlight-Maptracker/tree/a194b709fd57d96e2209f8adee627f797e65d1ab),
+from which the browser's vector map pieces are derived. The map depicts
+Momodora: Reverie Under the Moonlight by Bombservice.
+
+The bundled AP check coordinate table uses locations from Sassyvania’s pack and
+room positions cross-referenced with kickerntaru’s
+[100% Full Map with Items](https://steamcommunity.com/sharedfiles/filedetails/?id=642031075)
+and the Momodora 1.07 room IDs used by the existing bridge.
+
+The Item Tracker uses the Momodora APWorld maintained in this repository for
+zone topology, location metadata, and reachability. The world derives from
+Ordinary Magician’s MIT-licensed Momodora world. The original license ships
+as `momo4/LICENSE`.
+
+The tracker calls the installed Archipelago runtime and the aiohttp
+dependency. It distributes no copies of those libraries.

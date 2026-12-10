@@ -1,6 +1,6 @@
 # Python client architecture
 
-This folder contains two clients for the same bridge: the Archipelago Launcher client with gameplay features, and a smaller standalone terminal client for status/inventory reconciliation. The packaging script adds the Launcher client to the upstream APWorld without replacing the upstream world rules.
+This folder contains two clients for the same bridge: the Archipelago Launcher client with gameplay features, and a smaller standalone terminal client for status/inventory reconciliation. The build packages this repository’s Momodora world and Launcher client together.
 
 ## Launcher flow
 
@@ -48,8 +48,7 @@ same snapshot. The bell-saved value immediately becomes the restore target,
 including during reconnect, until Archipelago confirms it as the Munny
 Balance. A newer bell save can supersede a value awaiting confirmation.
 
-The packaged generator extends the upstream option dataclass with the
-`save_sync` toggle and places it in slot data. The Launcher gameplay watcher
+The APWorld defines `save_sync` in its options and sends the setting in slot data. The Launcher gameplay watcher
 keeps detected field checks and shop receipts as **Temporary Checks** until
 the game reports a bell save. A save moves them to **pending checks**, which
 the client sends and retries until the server confirms them. The save still
@@ -110,7 +109,7 @@ Incoming DeathLink events are cleared when the room connection changes. An event
 
 ```mermaid
 flowchart LR
-    Upstream[Upstream Momodora APWorld]
+    World[Local APWorld source]
     Local[Python client modules and tracker web assets]
     Root[Root build.py]
     BridgeBuild[memory-helper/build_artifacts.py]
@@ -121,13 +120,25 @@ flowchart LR
 
     Root --> BridgeBuild --> BridgeOut
     Root --> Package
-    Upstream -->|world rules and data| Package
+    World -->|world rules and data| Package
     Local --> Package
     BridgeOut --> Package
     Package --> Archive --> Release
 ```
 
-`build_apworld.py` expects the upstream `MomodoraArchipelagoRandomizer` checkout next to this project by default. Override it with `--upstream PATH`. Packaging ensures each repeated Momodora item quantity becomes a distinct item object, so other worlds' identity-based pool operations cannot remove multiple copies at once; an unexpected change to the upstream pool expression fails the build explicitly. It also removes the stale Crest Fragment - Dash requirement from Bellflower - Karst City: that check is gated only by reaching the Karst City region. The APWorld is generated at `python-client/out/momo4.apworld`, the bridge files at `memory-helper/out/`, and the release ZIP at root `out/MomodoraAP.zip`. The archive and compiled binaries are generated artifacts; edit the local client source here and the authoritative world logic upstream, with packaging overrides documented here.
+Edit world rules, IDs, and generation options in [apworld/momo4](../apworld/momo4).
+The build copies the world source verbatim and adds the Launcher modules,
+tracker assets, and matching native bridge. Repeated items are constructed
+individually in `Items.py`. The Karst City Bellflower follows the region
+requirement, and the Cinder-side Whiteleaf vitality fragment belongs to
+Cinder Chambers while retaining its existing location name and ID. The world source
+descends from Ordinary Magician’s MIT-licensed world at revision
+`6146d45e9898ca97f22e394866cacf3614e1e31a`. The original license is included
+with the local sources and packaged APWorld. The project license and
+third-party credits come from the root `LICENSE`.
+
+The build writes the APWorld to `python-client/out/momo4.apworld`, the bridge
+files to `memory-helper/out/`, and the release ZIP to `out/MomodoraAP.zip`.
 
 ## Source map
 
@@ -146,10 +157,10 @@ flowchart LR
 | [game_snapshot.py](game_snapshot.py) | Typed decoding of compact bridge gameplay observations |
 | [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
 | [client.py](client.py) | Optional terminal room client, console commands, and local inventory status/sync; watcher reports are opt-in via `/verbose` |
-| [launcher_entry.py](launcher_entry.py) | Launcher component registered into the upstream world package |
-| [build_apworld.py](build_apworld.py) | Combines upstream rules, applies documented rule corrections, and packages client entry points and bridge artifacts into the APWorld and release ZIP |
+| [launcher_entry.py](../apworld/momo4/launcher_entry.py) | Launcher component registered by the local world |
+| [build_apworld.py](build_apworld.py) | Packages local world rules, client modules, and native build outputs without rewriting source |
 | [test_game.py](test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
-| [test_build_apworld.py](test_build_apworld.py) | APWorld packaging guards, rule corrections, and distinct repeated-item construction |
+| [test_build_apworld.py](test_build_apworld.py) | Verbatim world packaging and release archive consistency |
 | [test_client.py](test_client.py) | Standalone terminal client's default-quiet watcher reports and `/verbose` command |
 | [test_slot.py](test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
 | [test_toasts.py](test_toasts.py) | Toast datagram bounds and loopback behavior |
@@ -262,7 +273,7 @@ Vitality Fragment pins use the room pieces for 199 and 210, respectively.
 Ivory Bug 2 is on the western piece (room 214) and Ivory Bug 3 is one piece
 east (room 213).
 The APWorld bundles the coordinate
-table with all 241 room shapes mapped, UI assets, [license notices](../TRACKER-NOTICES.md), and
+table with all 241 room shapes mapped, UI assets, [license and tracker credits](../LICENSE), and
 [`map-pieces.json`](tracker_web/map-pieces.json). Each occupied 64 × 64 grid
 piece stores its origin and a list of colored rectangles. The browser draws
 each piece as an SVG group and uses the room topology for area colors and

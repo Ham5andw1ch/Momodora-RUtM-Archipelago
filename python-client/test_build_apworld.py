@@ -1,154 +1,61 @@
+"""Verify that the release archives contain the maintained world and matching bridge."""
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
-from build_apworld import (
-    REPEATED_ITEM_POOL_ENTRY,
-    UNIQUE_ITEM_POOL_ENTRY,
-    ensure_unique_item_pool_entries,
-    move_cinder_side_whiteleaf_vitality_fragment,
-    remove_karst_city_bellflower_dash_requirement,
-)
+from build_apworld import HOST_NAME, PROJECT, WORLD, write_apworld, write_release
 
 
-class ItemPoolPackagingTests(unittest.TestCase):
-    def test_repeated_quantities_create_distinct_item_objects(self):
-        source = (
-            "def create_items():\n"
-            "    item_pool = []\n"
-            "    player = 1\n"
-            "    for item, amount in [(\"Ivory Bug\", 3)]:\n"
-            f"        {REPEATED_ITEM_POOL_ENTRY}\n"
-            "    return item_pool\n"
-        )
-        packaged = ensure_unique_item_pool_entries(source)
-        namespace = {"create_item": lambda name, player: object()}
-        exec(compile(packaged, "<packaged-items>", "exec"), namespace)
+class APWorldPackagingTests(unittest.TestCase):
+    def test_world_sources_are_packaged_verbatim(self):
+        """Build from repository inputs and verify that packaging leaves the rules intact."""
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "momo4.apworld"
+            host = Path(directory) / HOST_NAME
+            host.write_bytes(b"test bridge")
+            write_apworld(output, host)
 
-        items = namespace["create_items"]()
+            with ZipFile(output) as archive:
+                for source in WORLD.iterdir():
+                    if source.is_file():
+                        self.assertEqual(archive.read(f"momo4/{source.name}"), source.read_bytes())
+                self.assertEqual(archive.read(f"momo4/{HOST_NAME}"), host.read_bytes())
+                self.assertEqual(archive.read("momo4/PROJECT-LICENSE"),
+                                 (PROJECT / "LICENSE").read_bytes())
+                original_notice = archive.read("momo4/LICENSE").decode()
+                self.assertIn("Ordinary Magician", original_notice)
+                self.assertIn("maintained by Ham5andw1ch", original_notice)
+                self.assertIn("momo4/archipelago_client.py", archive.namelist())
+                self.assertIn("momo4/tracker_web/index.html", archive.namelist())
+                self.assertEqual(archive.read("momo4/docs/setup_en.md"),
+                                 (PROJECT / "python-client" / "INSTALL.md").read_bytes())
+                self.assertNotIn("momo4/standalone_options.py", archive.namelist())
+                settings = archive.read("momo4/Settings.py").decode()
+                self.assertIn("save_sync: SaveSync", settings)
+                manifest = json.loads(archive.read("momo4/archipelago.json"))
+                self.assertEqual(manifest["world_version"], (PROJECT / "VERSION").read_text().strip())
 
-        self.assertEqual(len(items), 3)
-        self.assertEqual(len({id(item) for item in items}), 3)
-        self.assertIn(UNIQUE_ITEM_POOL_ENTRY, packaged)
+    def test_release_contains_the_same_world_and_bridge(self):
+        """Exercise the player install layout without requiring a native compiler."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            host = root / HOST_NAME
+            host.write_bytes(b"test bridge")
+            loader = root / "d3dx9_43.dll"
+            loader.write_bytes(b"test startup DLL")
+            world = root / "momo4.apworld"
+            release = root / "release.zip"
 
-    def test_already_fixed_upstream_source_is_preserved(self):
-        source = f"    {UNIQUE_ITEM_POOL_ENTRY}\n"
+            write_apworld(world, host)
+            write_release(release, world, host, loader)
 
-        self.assertEqual(ensure_unique_item_pool_entries(source), source)
-
-    def test_unrecognized_or_ambiguous_upstream_source_fails(self):
-        for source in (
-            "item_pool += [create_item(item, player)] * (amount - 1)",
-            f"{REPEATED_ITEM_POOL_ENTRY}\n{REPEATED_ITEM_POOL_ENTRY}",
-            f"{REPEATED_ITEM_POOL_ENTRY}\n{UNIQUE_ITEM_POOL_ENTRY}",
-        ):
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(ValueError, "item pool construction changed"):
-                    ensure_unique_item_pool_entries(source)
-
-
-class DashFragmentRulePackagingTests(unittest.TestCase):
-    def test_karst_city_bellflower_does_not_require_dash_fragment(self):
-        source = (
-            "    reqs_dash_fragment = [\n"
-            "        'Bellflower - Karst City', # Castle + one other, but idk which\n"
-            "        'Vitality Fragment 1 - Sacred Ordalia Grove',\n"
-            "    ]\n"
-            "    for location in reqs_dash_fragment:\n"
-            "        add_rule(world.get_location(location, player), "
-            "lambda state: state.has(\"Crest Fragment - Dash\", player))\n"
-        )
-
-        packaged = remove_karst_city_bellflower_dash_requirement(source)
-
-        self.assertNotIn("'Bellflower - Karst City'", packaged)
-        self.assertIn("'Vitality Fragment 1 - Sacred Ordalia Grove'", packaged)
-        self.assertIn('state.has("Crest Fragment - Dash", player)', packaged)
-
-    def test_already_removed_karst_city_requirement_is_preserved(self):
-        source = (
-            "    reqs_dash_fragment = [\n"
-            "        'Vitality Fragment 1 - Sacred Ordalia Grove',\n"
-            "    ]\n"
-        )
-
-        self.assertEqual(remove_karst_city_bellflower_dash_requirement(source), source)
-
-    def test_unrecognized_or_ambiguous_dash_fragment_rules_fail(self):
-        for source in (
-            "    reqs_dash_fragment = [\n",
-            "    reqs_dash_fragment = [\n"
-            "        'Bellflower - Karst City',\n"
-            "        'Bellflower - Karst City',\n"
-            "    ]\n",
-        ):
-            with self.subTest(source=source):
-                with self.assertRaisesRegex(ValueError, "upstream"):
-                    remove_karst_city_bellflower_dash_requirement(source)
-
-
-class WhiteleafVitalityRegionPackagingTests(unittest.TestCase):
-    def test_cinder_side_fragment_is_assigned_to_cinder_region(self):
-        source = (
-            "    'Cinder Chambers': {\n"
-            "        'Cinder Key': LocationData(5),\n"
-            "    },\n\n"
-            "    'Frore Ciele': {\n"
-            "    },\n\n"
-            "    'Whiteleaf Memorial Park': {\n"
-            "        'Bellflower - Whiteleaf Memorial Park': LocationData(26),\n"
-            "        'Vitality Fragment - Whiteleaf Memorial Park': LocationData(44, vitality_fragment=True),\n"
-            "        'Ivory Bug 1 - Whiteleaf Memorial Park': LocationData(66, ivory_bug=True),\n"
-            "    },\n\n"
-            "    'Royal Pinacotheca': {\n"
-            "    },\n"
-        )
-
-        packaged = move_cinder_side_whiteleaf_vitality_fragment(source)
-        cinder = packaged.split("    'Cinder Chambers': {\n", 1)[1].split("\n    },", 1)[0]
-        whiteleaf = packaged.split("    'Whiteleaf Memorial Park': {\n", 1)[1].split("\n    },", 1)[0]
-
-        self.assertIn("'Vitality Fragment - Whiteleaf Memorial Park': LocationData(44, vitality_fragment=True),", cinder)
-        self.assertNotIn("'Vitality Fragment - Whiteleaf Memorial Park'", whiteleaf)
-        self.assertIn("'Bellflower - Whiteleaf Memorial Park': LocationData(26)", whiteleaf)
-        self.assertIn("'Ivory Bug 1 - Whiteleaf Memorial Park': LocationData(66, ivory_bug=True)", whiteleaf)
-
-    def test_upstream_already_assigning_fragment_to_cinder_is_preserved(self):
-        source = (
-            "    'Cinder Chambers': {\n"
-            "        'Vitality Fragment - Whiteleaf Memorial Park': LocationData(44, vitality_fragment=True),\n"
-            "    },\n\n"
-            "    'Frore Ciele': {\n"
-            "    },\n\n"
-            "    'Whiteleaf Memorial Park': {\n"
-            "    },\n\n"
-            "    'Royal Pinacotheca': {\n"
-            "    },\n"
-        )
-
-        self.assertEqual(move_cinder_side_whiteleaf_vitality_fragment(source), source)
-
-    def test_unrecognized_or_ambiguous_whiteleaf_location_mapping_fails(self):
-        source = (
-            "    'Cinder Chambers': {\n"
-            "    },\n\n"
-            "    'Frore Ciele': {\n"
-            "    },\n\n"
-            "    'Whiteleaf Memorial Park': {\n"
-            "    },\n"
-            "    'Royal Pinacotheca': {\n"
-            "    },\n"
-        )
-        duplicate = source.replace(
-            "    'Whiteleaf Memorial Park': {\n",
-            "    'Whiteleaf Memorial Park': {\n"
-            "        'Vitality Fragment - Whiteleaf Memorial Park': LocationData(44, vitality_fragment=True),\n"
-            "        'Vitality Fragment - Whiteleaf Memorial Park': LocationData(44, vitality_fragment=True),\n",
-        )
-
-        for invalid in (source, duplicate, source.replace("    'Cinder Chambers': {", "    'Other Region': {")):
-            with self.subTest(source=invalid):
-                with self.assertRaisesRegex(ValueError, "upstream"):
-                    move_cinder_side_whiteleaf_vitality_fragment(invalid)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with ZipFile(release) as archive:
+                self.assertEqual(archive.read("momo4.apworld"), world.read_bytes())
+                self.assertEqual(archive.read("d3dx9_43.dll"), loader.read_bytes())
+                self.assertEqual(archive.read("LICENSE"), (PROJECT / "LICENSE").read_bytes())
+                with ZipFile(BytesIO(archive.read("momo4.apworld"))) as embedded:
+                    self.assertEqual(embedded.read(f"momo4/{HOST_NAME}"),
+                                     archive.read(f"MomodoraBridge/{HOST_NAME}"))

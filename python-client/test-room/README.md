@@ -11,12 +11,10 @@ with both YAML files staged in a directory by themselves, with **items plando en
 source install:
 
 ```sh
-python -O Generate.py --seed 10408 --plando items --player_files_path /path/to/staged-yamls --outputpath /path/to/output
+python Generate.py --seed 10408 --plando items --player_files_path /path/to/staged-yamls --outputpath /path/to/output
 python MultiServer.py /path/to/output/AP_SEED.zip --host 127.0.0.1 --port 38281 --disable_save
 ```
 
-The source generator's `-O` is needed with this upstream APWorld because it
-reuses item objects for repeatable items and trips a debug assertion.
 `--disable_save` makes a server restart reset all checks and deliveries.
 Close the server normally to end a test.
 

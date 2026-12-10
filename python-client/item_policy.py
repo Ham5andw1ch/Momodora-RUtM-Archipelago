@@ -6,7 +6,7 @@ except ImportError:
 
 
 def managed_item_ids(settings, locations):
-    """Mirror the upstream APWorld pool while respecting this slot's options."""
+    """Mirror the Momodora APWorld pool while respecting this slot's options."""
     items = set(POOL_ITEMS)
     if not settings.get("hard_mode", bool(locations & set(range(31, 39)))):
         items.difference_update({6, 23, 26, 38, 40, 41, 44})

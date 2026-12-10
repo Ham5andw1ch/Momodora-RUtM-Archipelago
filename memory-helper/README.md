@@ -2,7 +2,7 @@
 
 This folder owns the Windows-process boundary for Momodora 1.07, plus the optional native startup proxy and Direct3D 9 toast overlay. Keep game-specific offsets and layouts here; the Python client should only speak the bridge protocol.
 
-The repository-root [README](../README.md) is the project entry point. The project license is maintained in [LICENSE](../LICENSE); Dear ImGui's separate license is included in [DearImGui-LICENSE.txt](DearImGui-LICENSE.txt).
+The repository-root [README](../README.md) is the project entry point. The root [LICENSE](../LICENSE) contains both the project’s MIT license and Dear ImGui’s full notice.
 
 Inventory reconciliation uses the loaded save's Eri trade flag (source 29)
 to keep a spent Hazel Badge consumed. The bridge trims a previously restored
@@ -158,10 +158,9 @@ decoder and this protocol guide together.
 
 ## Reading the 1.07 memory layout
 
-The starting reference is the upstream LiveSplit mod's `Mod/GameMonitor.cs`
-Steam 1.07 branch and `Mod/Randomizer.cs` item routines. The upstream checkout
-used to cross-check this map was `6146d45e9898ca97f22e394866cacf3614e1e31a`.
-The pointer paths and item behavior below describe the supported build. Some
+The historical reverse-engineering reference is Ordinary Magician’s LiveSplit mod's `Mod/GameMonitor.cs`
+Steam 1.07 branch and `Mod/Randomizer.cs` item routines. The revision used to cross-check this map was `6146d45e9898ca97f22e394866cacf3614e1e31a`.
+These citations record provenance. The build and runtime use this repository’s memory maps and APWorld. The pointer paths and item behavior below describe the supported build. Some
 layouts, including the equipped-use array and popup overrides, come from
 this project's subsequent reverse-engineering work.
 

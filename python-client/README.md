@@ -8,7 +8,7 @@ For the project overview and root build instructions, see the repository [README
 
 Extract `MomodoraAP.zip` and follow the included Windows or Steam Proton instructions. The ZIP includes the APWorld, bridge executable, and DirectX proxy. See [Installation guide](INSTALL.md) for commands and manual launch.
 
-Run `./build.sh` from the repository root on Linux or `build.bat` on Windows to build the bridge, native DirectX proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build requires Python 3, a C# compiler (`mcs` or `csc`), and the 32-bit i686 MinGW-w64 C and C++ compilers on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui archive. The default expects a sibling checkout of `MomodoraArchipelagoRandomizer`. Pass `--upstream PATH` to select another checkout or `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/out/momo4.apworld` and `out/MomodoraAP.zip`; bridge files are placed in `memory-helper/out/` in the same folder structure as the ZIP. The APWorld preserves upstream rules and IDs.
+Run `./build.sh` from the repository root on Linux or `build.bat` on Windows to build the bridge, native DirectX proxy, APWorld, Python Launcher client, tracker web assets, and release ZIP. The build requires Python 3, a C# compiler (`mcs` or `csc`), and the 32-bit i686 MinGW-w64 C and C++ compilers on `PATH`. The first build downloads and verifies a checksum-pinned Dear ImGui archive. The build uses the world source in [apworld/momo4](../apworld/momo4). Pass `--release-output PATH` to set the ZIP destination. By default the build writes `python-client/out/momo4.apworld` and `out/MomodoraAP.zip`; bridge files are placed in `memory-helper/out/` in the same folder structure as the ZIP. The APWorld retains the game identifier and item and location IDs used by existing rooms.
 
 The Momodora panel appears below the room connection controls and keeps connection, game readiness, and check progress in fixed rows. Gameplay events appear in the client chat. **Details** shows the seed and slot number, save and inventory sync state, and bridge diagnostics. Use `/game` for live inventory or `/received` for the room's item history.
 
@@ -75,7 +75,7 @@ After trading the Hazel Badge to Eri, inventory sync keeps it consumed while
 the loaded save records the trade.
 Receiving the Fresh Spring Leaf upgrades the Maple Leaf in your inventory.
 
-Before trying writes, back up the save and exit LiveSplit so a single client controls game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
+Before trying writes, back up the save and close other mods that write to game memory. Live game compatibility still needs testing under Windows and Wine. In particular, verify charged actives, doors, inventory capacity, and save rollback before using this in a run.
 
 ## Gameplay checks
 

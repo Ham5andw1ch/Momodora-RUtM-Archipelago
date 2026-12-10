@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
 
 import game
 from bridge import BridgeError, GameplaySync
@@ -183,14 +182,10 @@ class LocalhostTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({1, 16, 22, 32, 42, 45}.isdisjoint(hard))
 
     def test_bridge_covers_every_apworld_inventory_id(self):
-        root = Path(__file__).resolve().parent
-        archive = root / "out" / "momo4.apworld"
-        if not archive.exists():
-            self.skipTest("Build python-client/out/momo4.apworld to check inventory coverage.")
-        with ZipFile(archive) as package:
-            upstream = package.read("momo4/Items.py").decode()
-        ap_items = {int(item) for item in re.findall(r": ItemData\((\d+)", upstream)}
-        bridge = (root.parent / "memory-helper" / "GameMemory.cs").read_text()
+        root = Path(__file__).resolve().parent.parent
+        world_items = (root / "apworld" / "momo4" / "Items.py").read_text()
+        ap_items = {int(item) for item in re.findall(r": ItemData\((\d+)", world_items)}
+        bridge = (root / "memory-helper" / "GameMemory.cs").read_text()
         initializer = bridge.split("ItemIds = new HashSet<int> {")[1].split("};")[0]
         bridge_items = {int(item) for item in re.findall(r"\d+", initializer)}
         self.assertEqual(bridge_items, ap_items - {game.FINAL_BOSS_CLEAR})

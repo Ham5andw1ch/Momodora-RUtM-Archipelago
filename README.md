@@ -18,11 +18,11 @@ Build from the repository root:
 build.bat
 ```
 
-The build requires Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 C/C++ toolchain on `PATH`. It downloads and verifies Dear ImGui on the first build, so network access is required. The default upstream world checkout is `../MomodoraArchipelagoRandomizer`; use `--upstream PATH` to select another checkout. Use `--release-output PATH` to change the release ZIP path.
+The build requires Python 3, a C# compiler (`mcs` or `csc`), and a 32-bit i686 MinGW-w64 C/C++ toolchain on `PATH`. It downloads and verifies Dear ImGui on the first build, so network access is required. The Momodora APWorld source lives in [apworld/momo4](apworld/momo4) and builds from this repository alone. Use `--release-output PATH` to change the release ZIP path.
 
 The build produces:
 
-- `python-client/out/momo4.apworld`, containing the upstream world rules, Python Launcher client, and tracker web assets.
+- `python-client/out/momo4.apworld`, containing the local world rules, Python Launcher client, and tracker web assets.
 - `memory-helper/out/d3dx9_43.dll` and `memory-helper/out/MomodoraBridge/Momodora.MemoryHost.exe`, arranged like the game install layout in the release ZIP.
 - `out/MomodoraAP.zip`, containing the APWorld, Windows bridge, DirectX proxy, setup guide, and notices.
 
@@ -45,8 +45,7 @@ python3 -m unittest discover -s python-client -p 'test_*.py'
 - [Python client](python-client/README.md): installation, operation, safety, and diagnostics.
 - [Client architecture](python-client/ARCHITECTURE.md): client responsibilities, data flow, and tests.
 - [Test room](python-client/test-room/README.md): disposable-room setup and end-to-end procedures.
-- [Tracker notices](TRACKER-NOTICES.md): map-source attribution and bundled notices.
 
 ## License
 
-The root [LICENSE](LICENSE) is the project license for code maintained in this repository. Bundled third-party and upstream materials retain their own terms: the upstream world license is included in the APWorld as `momo4/LICENSE`, Dear ImGui's license is in [memory-helper/DearImGui-LICENSE.txt](memory-helper/DearImGui-LICENSE.txt), and map/source attributions are listed in [TRACKER-NOTICES.md](TRACKER-NOTICES.md). These notices do not relicense third-party material under the project license.
+The root [LICENSE](LICENSE) contains the project’s MIT license, Dear ImGui’s license, and tracker credits. The [APWorld license](apworld/momo4/LICENSE) preserves Ordinary Magician’s original MIT notice and describes this distribution’s changes. Both files ship inside `momo4.apworld`.
