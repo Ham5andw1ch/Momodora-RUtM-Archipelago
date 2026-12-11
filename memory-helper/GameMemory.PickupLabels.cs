@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
+using System.Text;
 
 namespace Momodora.Memory
 {
@@ -18,18 +20,76 @@ namespace Momodora.Memory
         private const int ArchipelagoPickupFrame = 33;
         private static readonly Dictionary<int, MemoryChange> PickupLabels =
             new Dictionary<int, MemoryChange>();
+        private static readonly HashSet<string> PickupDiagnostics = new HashSet<string>();
 
         // Verify the native dialogue key before returning the address of its value pointer.
-        private long PickupLabelSlot(int offset)
+        private long PickupLabelSlot(int offset, int room, string stage, Action<string> audit)
+        {
+            var key = Sources107.PickupStringKey(offset);
+            var expected = Encoding.ASCII.GetBytes(key + "\0");
+            long table = 0, entry = 0;
+            int? tag = null;
+            byte[] observed = null;
+            string failure = null;
+            try
+            {
+                return ResolvePickupLabelSlot(0xC, offset, expected, out table, out entry, out tag, out observed);
+            }
+            catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
+            {
+                failure = error.Message;
+                throw;
+            }
+            finally
+            {
+                var result = failure == null ? "resolved" : "failed";
+                // Keep diagnostic reads and disk I/O out of successful cleanup and final rechecks.
+                if (audit != null && (failure != null || stage == "prepare") &&
+                    PickupDiagnostics.Add($"{stage}:{offset}:{result}"))
+                {
+                    var primary = DescribePickupLookup(table, entry, tag, observed, failure);
+                    audit($"pickup-lookup pid={ProcessId} room={room} stage={stage} offset=0x{offset:X} " +
+                          $"key={key} result={result} primary+0xC=[{primary}] " +
+                          $"alternate+0x8=[{ProbePickupLookup(offset, expected)}]");
+                }
+            }
+        }
+
+        private string ProbePickupLookup(int offset, byte[] expected)
+        {
+            long table = 0, entry = 0;
+            int? tag = null;
+            byte[] observed = null;
+            string failure = null;
+            try
+            {
+                ResolvePickupLabelSlot(0x8, offset, expected, out table, out entry, out tag, out observed);
+            }
+            catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
+            {
+                failure = error.Message;
+            }
+            return DescribePickupLookup(table, entry, tag, observed, failure);
+        }
+
+        private static string DescribePickupLookup(long table, long entry, int? tag, byte[] observed, string failure)
+        {
+            var keyBytes = observed == null ? "-" : BitConverter.ToString(observed);
+            return $"table=0x{table:X} entry=0x{entry:X} tag={tag} key_bytes={keyBytes} error={failure ?? "-"}";
+        }
+
+        private long ResolvePickupLabelSlot(int path, int offset, byte[] expected,
+            out long table, out long entry, out int? tag, out byte[] observed)
         {
             // At a known displacement the localization table yields a record
             // with a tagged key at +0x00 and the value cell at +0x10. The
             // nested key pointers resolve to the UTF-8 bytes. Verify the tag
             // and the full expected key including its terminator.
-            var table = Follow(0x23782B8, 0xC, 0x0, 0x0);
-            var entry = ReadPointer(ReadPointer(table + offset) + 0xC);
-            var key = System.Text.Encoding.ASCII.GetBytes(Sources107.PickupStringKey(offset) + "\0");
-            if (ReadInt32(entry + 12) != 1 || !Read(ReadPointer(ReadPointer(entry)), key.Length).SequenceEqual(key))
+            table = Follow(0x23782B8, path, 0x0, 0x0);
+            entry = ReadPointer(ReadPointer(table + offset) + 0xC);
+            tag = ReadInt32(entry + 12);
+            observed = tag == 1 ? Read(ReadPointer(ReadPointer(entry)), expected.Length) : null;
+            if (observed == null || !observed.SequenceEqual(expected))
                 throw new InvalidOperationException("Native pickup dialogue entry does not match its expected key.");
             return entry + 0x10;
         }
@@ -118,7 +178,8 @@ namespace Momodora.Memory
         }
 
         // Refresh or clear room overrides and report applied source IDs to the gameplay watcher.
-        public string UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons)
+        public string UpdatePickupLabels(int room, Dictionary<int, byte[]> labels, Dictionary<int, int> icons,
+            Action<string> audit)
         {
             var appliedSources = new HashSet<int>();
             if (!writable)
@@ -127,6 +188,7 @@ namespace Momodora.Memory
             {
                 PickupLabels.Clear();
                 PickupIconChanges.Clear();
+                PickupDiagnostics.Clear();
                 ivoryBugRenderChanges = null;
                 pickupLabelRoom = -1;
                 pickupLabelProcess = ProcessId;
@@ -167,7 +229,7 @@ namespace Momodora.Memory
             foreach (var offset in PickupLabels.Keys.ToArray())
             {
                 var change = PickupLabels[offset];
-                var slot = PickupLabelSlot(offset);
+                var slot = PickupLabelSlot(offset, room, "cleanup", audit);
                 if (slot != change.Address || ReadInt32(slot + 12) != 1 ||
                     !Read(slot, 4).SequenceEqual(change.After))
                     PickupLabels.Remove(offset);
@@ -194,7 +256,7 @@ namespace Momodora.Memory
             pickupLabelRoom = room;
             foreach (var entry in desired)
             {
-                var slot = PickupLabelSlot(entry.Key);
+                var slot = PickupLabelSlot(entry.Key, room, "prepare", audit);
                 var before = Read(slot, 4);
                 if (ReadInt32(slot + 12) != 1 || BitConverter.ToUInt32(before, 0) == 0)
                     throw new InvalidOperationException("Native pickup text has an unexpected format.");
@@ -216,9 +278,15 @@ namespace Momodora.Memory
                     continue;
                 }
                 if (!InGame || Room != room || InConversation ||
-                    PickupLabelSlot(entry.Key) != slot || !MatchesMemory(changes))
+                    PickupLabelSlot(entry.Key, room, "recheck", audit) != slot || !MatchesMemory(changes))
+                {
+                    if (audit != null && PickupDiagnostics.Add($"deferred:{entry.Key}"))
+                        audit($"pickup-write pid={ProcessId} room={room} offset=0x{entry.Key:X} result=deferred");
                     return PickupLabelResult(false, appliedSources);
-                ApplyChanges(changes, entry.Key, null);
+                }
+                ApplyChanges(changes, entry.Key, audit);
+                if (audit != null && PickupDiagnostics.Add($"applied:{entry.Key}"))
+                    audit($"pickup-write pid={ProcessId} room={room} offset=0x{entry.Key:X} result=applied");
                 if (desiredSources.TryGetValue(entry.Key, out var appliedSource))
                     appliedSources.Add(appliedSource);
                 if (renderChanges != null)

@@ -236,7 +236,7 @@ internal static class MemoryHost
                 labels.Add(pickupSource, label);
                 icons.Add(pickupSource, icon);
             }
-            return game.UpdatePickupLabels(pickupRoom, labels, icons);
+            return game.UpdatePickupLabels(pickupRoom, labels, icons, audit);
         }
 
         if ((fields.Length == 4 || fields.Length == 5) && fields[0] == "shop-set" &&

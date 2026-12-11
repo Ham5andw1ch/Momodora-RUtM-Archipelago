@@ -139,6 +139,9 @@ location type.
 The launcher client prints its diagnostics path at startup. On Linux it is
 `~/.local/state/momodora/inventory-client.log` by default. The bridge writes
 `inventory-bridge.log` next to `Momodora.MemoryHost.exe`. Both logs rotate at 1 MiB.
+For a launch where native pickup text stays vanilla, look for `pickup-lookup`
+and `pickup-write` in the bridge log. The startup line gives the game PID
+for matching entries to a particular launch.
 
 The client records changes it observes in the live inventory, room, save counter,
 and save state address, plus the sync state and earned item totals. The bridge
