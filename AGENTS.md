@@ -12,6 +12,11 @@ Use these guides according to the area changed:
 
 For changes that cross areas, update every affected guide. Keep source maps, examples, protocol descriptions, and test commands accurate. Before finishing, compare the changed behavior and validation against the relevant documentation; if a change is intentionally internal, still update the closest architecture guide to record its responsibility or constraints.
 
+## Ponytail
+
+Read and apply the [Ponytail skill](agent-notes/ponytail.md) for coding tasks,
+following the repository guidance above.
+
 ## Client and bridge releases
 
 Bump [VERSION](VERSION) whenever shipping changes to the client or bridge,
