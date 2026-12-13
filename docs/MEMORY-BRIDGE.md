@@ -203,12 +203,12 @@ distinguish a consumed item from a missing delivery.
 For intermittent pickup failures, search `inventory-bridge.log` beside the
 Memory Host for `pickup-lookup` and `pickup-write`. Match each launch to its
 `started parent=` line. The bridge logs the first successful preparation and
-the first failed lookup per dialogue offset and stage for each game process.
-Each lookup names the room, expected key, resolved table and entry addresses,
-key tag and bytes when readable, and any error. It compares the active
-`+0xC` localization chain against the upstream `+0x8` chain using the same
-key check. The upstream probe only reads memory. The `cleanup`, `prepare`,
-and `recheck` stages distinguish an old override lookup from the initial and
+the first failed lookup per dialogue offset, table path, and stage for each game
+process. Each lookup names the room, expected key, table path, resolved table
+and entry addresses, key tag and bytes when readable, and any error. The bridge
+tries the `+0xC` localization chain first and falls back to the upstream `+0x8`
+chain if the first lookup cannot verify the expected key. The `cleanup`,
+`prepare`, and `recheck` stages distinguish an old override lookup from the initial and
 final lookups for a new write. The first applied and deferred writes per
 offset are also logged. The log excludes the replacement label text.
 
