@@ -19,11 +19,13 @@ COLORS = {
 
 
 def encode_text(text):
+    """Reduce text to the byte repertoire accepted by the native overlay."""
     return bytes(byte if 32 <= byte <= 126 else ord("?")
                  for byte in text.encode("ascii", errors="replace"))
 
 
 def send_toast(message, *spans):
+    """Build a bounded one-way notification for the loopback overlay."""
     if spans:
         # Each span starts with a marker and six RGB digits. A neutral span
         # resets the color to the overlay's default.

@@ -1,4 +1,4 @@
-"""Momodora Archipelago text client and localhost inventory reconciliation."""
+"""Optional terminal entry point for room chat, received-item inspection, and inventory sync through the Memory Bridge. Full gameplay checks and Save Sync run through the Launcher client."""
 import argparse
 import asyncio
 import getpass
@@ -8,9 +8,15 @@ import threading
 from urllib.parse import urlsplit
 import uuid
 
-from game import GAME, GameWatcher, MunnySync, game_status, managed_item_ids
+from bridge import open_game
+from constants import GAME
+from diagnostics import game_status
+from inventory import GameWatcher
+from item_policy import managed_item_ids
+from munny import MunnySync
 class Room:
     def __init__(self, args):
+        """Keep independent room state for one terminal connection."""
         self.args = args
         self.items = []
         self.names = {}
@@ -25,18 +31,22 @@ class Room:
         self.verbose = False
 
     def report(self, message):
+        """Show watcher chatter only when the operator enables verbose mode."""
         if self.verbose:
             print(message)
 
     async def send(self, socket, command, **fields):
+        """Send a single command in the server's packet-list envelope."""
         await socket.send(json.dumps([{"cmd": command, **fields}]))
 
     async def receive(self, socket):
+        """Consume socket messages separately from terminal input."""
         async for message in socket:
             for packet in json.loads(message):
                 await self.handle(socket, packet)
 
     async def handle(self, socket, packet):
+        """Translate room packets into the limited state needed by this terminal session."""
         kind = packet["cmd"]
         if self.munny:
             self.munny.receive(kind, packet)
@@ -62,6 +72,7 @@ class Room:
                 self.munny.active = False
 
             async def send_munny(messages):
+                """Send the synchronizer's packet list through the current room socket."""
                 await socket.send(json.dumps(messages))
 
             self.munny = MunnySync(self.team, packet["slot"], send_munny)
@@ -100,11 +111,13 @@ class Room:
             print("".join(parts))
 
     def update_players(self, packet):
+        """Keep aliases for players on the authenticated slot's team."""
         for player in packet.get("players", []):
             if player["team"] == self.team:
                 self.players[player["slot"]] = player["alias"]
 
     async def commands(self, socket, lines):
+        """Dispatch diagnostics and chat without blocking the socket receive task."""
         while (line := await lines.get()) is not None:
             command, _, argument = line.partition(" ")
             try:
@@ -135,17 +148,20 @@ class Room:
                 print(f"{command} failed: {error}", file=sys.stderr)
 
     def earned_items(self):
+        """Expose the slot's delivered local item IDs once the initial history is complete."""
         if self.base_offset is not None and self.history_ready:
             return [item[0] - self.base_offset for item in self.items]
         return None
 
     def item_name(self, item):
+        """Translate a local game item ID into a catalog name for console output."""
         if self.base_offset is not None:
             return self.names.get(item + self.base_offset, f"item {item}")
         return f"item {item}"
 
 
 async def play(args):
+    """Run server reads, terminal input, and inventory polling for one session."""
     from websockets.asyncio.client import connect
 
     address = args.address if "://" in args.address else f"wss://{args.address}"
@@ -156,6 +172,7 @@ async def play(args):
     lines = asyncio.Queue()
 
     def read_console():
+        """Move blocking stdin reads off the event loop and signal EOF to the dispatcher."""
         try:
             for line in sys.stdin:
                 loop.call_soon_threadsafe(lines.put_nowait, line.strip())
@@ -187,6 +204,7 @@ async def play(args):
 
 
 def main():
+    """Parse the terminal arguments and dispatch local inspection or a room connection."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("address", nargs="?", help="Room address. Use ws:// for plaintext rooms.")
     parser.add_argument("slot", nargs="?")

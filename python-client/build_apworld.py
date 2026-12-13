@@ -1,81 +1,87 @@
-"""Build a launcher-enabled momo4.apworld using the upstream world rules."""
+"""Archive this repository's Momodora world, Launcher client, and Windows binaries."""
 import argparse
 import json
 from pathlib import Path
-import subprocess
-import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def main():
-    client = Path(__file__).resolve().parent
-    project = client.parent
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upstream", type=Path,
-                        default=project.parent / "MomodoraArchipelagoRandomizer")
-    parser.add_argument("--output", type=Path, default=client / "out" / "momo4.apworld")
-    parser.add_argument("--release-output", type=Path,
-                        help="Release ZIP path (default: out/MomodoraAP.zip at the repository root)")
-    parser.add_argument("--skip-memory-build", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args()
-    release = args.release_output or project / "out" / "MomodoraAP.zip"
-    if release.resolve() == args.output.resolve():
-        parser.error("The APWorld and release ZIP must have different paths")
+CLIENT = Path(__file__).resolve().parent
+PROJECT = CLIENT.parent
+WORLD = PROJECT / "apworld" / "momo4"
+INSTALL_GUIDE = PROJECT / "docs" / "INSTALL.md"
+HOST_NAME = "Momodora.MemoryHost.exe"
+CLIENT_MODULES = (
+    "archipelago_client.py", "bridge.py", "commands.py", "constants.py", "diagnostics.py",
+    "game.py", "gameplay.py", "game_snapshot.py", "inventory.py", "item_policy.py", "munny.py",
+    "toasts.py", "tracker.py",
+)
+TRACKER_ASSETS = (
+    "index.html", "map.css", "map.js", "map-topology.js", "area-colors.json", "rooms.json", "map-pieces.json",
+)
 
-    world = args.upstream / "Archipelago" / "momo4"
-    initializer = world / "__init__.py"
-    license_file = args.upstream / "LICENSE"
-    if not initializer.is_file() or not license_file.is_file():
-        parser.error("--upstream must point to the original MomodoraArchipelagoRandomizer checkout")
 
-    memory = project / "memory-helper"
-    memory_output = memory / "out"
-    host_name = "Momodora.MemoryHost.exe"
-    host_path = memory_output / "MomodoraBridge" / host_name
-    loader_path = memory_output / "d3dx9_43.dll"
-    if not args.skip_memory_build:
-        subprocess.run([sys.executable, str(memory / "build_artifacts.py")], check=True)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
-        for source in sorted(world.rglob("*")):
-            if source.is_file() and "__pycache__" not in source.parts:
-                if source == initializer:
-                    registration = (client / "launcher_entry.py").read_text(encoding="utf-8")
-                    source_text = initializer.read_text(encoding="utf-8")
-                    options_import = "from .Settings import make_option_slot_data, Momo4Options"
-                    if options_import not in source_text:
-                        raise ValueError("The upstream Momodora options import changed.")
-                    source_text = source_text.replace(options_import, options_import.replace(".Settings", ".standalone_options"), 1)
-                    archive.writestr("momo4/__init__.py", source_text + "\n\n" + registration)
-                else:
-                    archive.write(source, "momo4/" + source.relative_to(world).as_posix())
+def write_apworld(output, host):
+    """Bundle local world files verbatim and add their build-time dependencies."""
+    sources = [
+        (source, source.relative_to(WORLD).as_posix())
+        for source in sorted(WORLD.rglob("*"))
+        if source.is_file() and "__pycache__" not in source.relative_to(WORLD).parts
+    ]
+    sources.extend((CLIENT / name, name) for name in CLIENT_MODULES)
+    sources.extend((CLIENT / "tracker_web" / name, f"tracker_web/{name}") for name in TRACKER_ASSETS)
+    sources.extend([
+        (INSTALL_GUIDE, "docs/setup_en.md"),
+        (PROJECT / "LICENSE", "PROJECT-LICENSE"),
+        (PROJECT / "VERSION", "VERSION"),
+        (host, HOST_NAME),
+    ])
 
-        for name in ("archipelago_client.py", "game.py", "gameplay.py", "standalone_options.py", "toasts.py", "tracker.py"):
-            archive.write(client / name, "momo4/" + name)
-        for name in ("index.html", "map.css", "map.js", "map-topology.js", "area-colors.json", "rooms.json", "map-pieces.json"):
-            archive.write(client / "tracker_web" / name, "momo4/tracker_web/" + name)
-        archive.write(project / "TRACKER-NOTICES.md", "momo4/TRACKER-NOTICES.md")
-        archive.write(host_path, "momo4/" + host_name)
-        archive.write(license_file, "momo4/LICENSE")
-        archive.write(project / "VERSION", "momo4/VERSION")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for source, name in sources:
+            archive.write(source, f"momo4/{name}")
         archive.writestr("momo4/archipelago.json", json.dumps({
             "game": "Momodora 4 - Reverie Under the Moonlight",
-            "world_version": (project / "VERSION").read_text(encoding="utf-8").strip(),
+            "world_version": (PROJECT / "VERSION").read_text(encoding="utf-8").strip(),
+            "version": 7,
             "compatible_version": 7,
         }))
 
-    release.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(release, "w", ZIP_DEFLATED) as archive:
-        archive.write(args.output, "momo4.apworld")
-        archive.write(host_path, "MomodoraBridge/" + host_name)
-        archive.write(loader_path, "d3dx9_43.dll")
-        archive.write(client / "BETA_SETUP.md", "README.md")
-        archive.write(project / "LICENSE", "LICENSE")
-        archive.write(project / "TRACKER-NOTICES.md", "TRACKER-NOTICES.md")
-        archive.write(memory / "DearImGui-LICENSE.txt", "DearImGui-LICENSE.txt")
 
+def write_release(output, apworld, host, loader):
+    """Stage the install layout so the bridge is identical in both archives."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.write(apworld, "momo4.apworld")
+        archive.write(host, f"MomodoraBridge/{HOST_NAME}")
+        archive.write(loader, "d3dx9_43.dll")
+        archive.write(INSTALL_GUIDE, "README.md")
+        archive.write(PROJECT / "LICENSE", "LICENSE")
+
+
+def main():
+    """Run whichever archive rule the build graph has scheduled."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    apworld = commands.add_parser("apworld", help="Package the maintained Momodora world")
+    apworld.add_argument("--output", type=Path, required=True)
+    apworld.add_argument("--host", type=Path, required=True)
+
+    release = commands.add_parser("release", help="Bundle the player download")
+    release.add_argument("--output", type=Path, required=True)
+    release.add_argument("--apworld", type=Path, required=True)
+    release.add_argument("--host", type=Path, required=True)
+    release.add_argument("--loader", type=Path, required=True)
+
+    args = parser.parse_args()
+    if args.command == "apworld":
+        write_apworld(args.output, args.host)
+    else:
+        if args.output.resolve() == args.apworld.resolve():
+            parser.error("The APWorld and release ZIP must have different paths")
+        write_release(args.output, args.apworld, args.host, args.loader)
     print(args.output)
-    print(release)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,7 @@
+// Manage the room-mapping editor. Manual assignments and deductions from observed room
+// transitions use the same tile topology, but only confirmed assignments are exported
+// as room labels.
+
 class RoomMapping {
   constructor(mapPieces) {
     this.mapPieces = mapPieces;
@@ -69,6 +73,7 @@ class RoomMapping {
     document.querySelector("#mapping-export").addEventListener("click", () => this.export());
   }
 
+  // Read saved editor data and bundled map geometry before enabling edits.
   async load() {
     try {
       const response = await fetch("/room-mapping.json");
@@ -147,6 +152,7 @@ class RoomMapping {
     this.updateTiles();
   }
 
+  // Reject duplicate room IDs before applying a manual assignment.
   assign(room) {
     if (!Number.isInteger(room) || room < 0 || room > 2147483647) return;
     const group = this.group(this.selected);
@@ -160,6 +166,7 @@ class RoomMapping {
     this.changed();
   }
 
+  // Replace conflicting labels and suggestions when assigning a room to its shape.
   recordRoom(group, room, tile) {
     this.clearField(group, "room");
     this.clearField(group, "suggestion");
@@ -170,6 +177,7 @@ class RoomMapping {
     }
   }
 
+  // Find suggestions with a unique room ID and an unassigned target.
   confirmableSuggestions() {
     const pending = [];
     const counts = new Map();
@@ -182,6 +190,7 @@ class RoomMapping {
     return pending.filter(({room}) => counts.get(room) === 1 && !this.groupForRoom(room));
   }
 
+  // Commit the suggestions that are unambiguous at the time of confirmation.
   confirmAll() {
     if (this.draftExits) return;
     const pending = this.confirmableSuggestions();
@@ -191,6 +200,7 @@ class RoomMapping {
     this.changed();
   }
 
+  // Process only unseen room transitions from the same position session.
   observe(snapshot) {
     const transitions = snapshot.room_transitions ?? [];
     const sameSession = snapshot.position_session === this.latest?.position_session;
@@ -216,6 +226,7 @@ class RoomMapping {
     return this.roomAt(group) ?? this.suggestion(group)?.room;
   }
 
+  // Infer a room assignment when a known room has exactly one unknown exit.
   suggest(from, to) {
     const groups = [...this.topology.groups.values()];
     const origin = groups.find(group => this.markedRoom(group) === from);
@@ -226,12 +237,15 @@ class RoomMapping {
     const [target] = unmarked;
     if (this.manualRooms(target).length > 1 || this.suggestion(target)) return false;
 
+    // Store the assignments that made the last exit unique so edits can
+    // invalidate this deduction later.
     const requires = Object.fromEntries([origin, ...exits.filter(group => group !== target)]
       .map(group => [group.key, this.markedRoom(group)]));
     this.data.tiles[target.key] = {...this.entry(target.key), suggestion: {from, room: to, requires}};
     return true;
   }
 
+  // Invalidate deductions whose prerequisites no longer match the editor.
   pruneSuggestions() {
     // Removing a prerequisite can invalidate several successive deductions.
     let removed;
@@ -247,6 +261,7 @@ class RoomMapping {
     } while (removed);
   }
 
+  // Show the controls that apply to the selected shape and editing mode.
   refreshEditor() {
     this.panel.hidden = !this.enabled.checked;
     if (this.enabled.checked) {
@@ -285,6 +300,7 @@ class RoomMapping {
     document.querySelector("#mapping-exit-help").hidden = !editing;
   }
 
+  // Redraw tile styles for assignments, suggestions, and exit editing.
   updateTiles() {
     const enabled = this.enabled.checked;
     const exits = this.draftExits ?? (this.selected ? this.exits(this.group(this.selected)) : new Set());
@@ -309,6 +325,7 @@ class RoomMapping {
     }
   }
 
+  // Recompute the editor state and persist the resulting mapping.
   changed() {
     this.pruneSuggestions();
     this.refreshEditor();
@@ -317,11 +334,14 @@ class RoomMapping {
     this.save();
   }
 
+  // Persist editor data and surface any save failures to the mapper.
   async save() {
     if (this.saving) return;
     this.saving = true;
     this.retry.hidden = true;
     try {
+      // An edit during a PUT marks the draft dirty again. Wait for the server
+      // revision before sending any later edit.
       while (this.dirty) {
         this.dirty = false;
         this.status.textContent = "Saving annotations…";
@@ -348,6 +368,7 @@ class RoomMapping {
     }
   }
 
+  // Export a mapping draft for incorporating confirmed room labels into the bundled data.
   export() {
     const rooms = {};
     const room_tiles = {};

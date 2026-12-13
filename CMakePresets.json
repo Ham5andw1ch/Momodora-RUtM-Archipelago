@@ -1,0 +1,33 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Momodora release (32-bit Windows)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/release",
+      "toolchainFile": "${sourceDir}/cmake/mingw-i686.cmake"
+    },
+    {
+      "name": "bridge",
+      "displayName": "Memory Bridge only",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/bridge",
+      "cacheVariables": {
+        "MOMODORA_BUILD_DLL": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "release", "configurePreset": "release"},
+    {"name": "bridge", "configurePreset": "bridge"}
+  ],
+  "testPresets": [
+    {"name": "release", "configurePreset": "release", "output": {"outputOnFailure": true}}
+  ]
+}

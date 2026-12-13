@@ -1,4 +1,4 @@
-"""Convert the credited map PNG into independently renderable SVG tile data."""
+"""Convert the source map image into compact colored rectangles consumed by the Item Tracker. Run this tool when updating the source art."""
 
 import json
 import sys
@@ -34,6 +34,7 @@ def tile_rectangles(image, left, top, background, palette):
 
 
 def convert(source):
+    """Read the map image and emit colored pieces in the tracker's coordinate grid."""
     image = Image.open(source).convert("RGB")
     if image.size != (4960, 2480):
         raise ValueError("Expected the 4960 × 2480 tracker map.")

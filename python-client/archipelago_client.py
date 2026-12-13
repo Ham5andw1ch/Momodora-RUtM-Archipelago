@@ -1,92 +1,27 @@
-"""Momodora integration with Archipelago's standard client window."""
+"""Own the Launcher session and translate Archipelago packets into shared room state. The gameplay and inventory watchers consume that state and the Item Tracker presents it in the browser."""
 import asyncio
 import logging
 import webbrowser
 from uuid import uuid4
 
-from CommonClient import ClientCommandProcessor, CommonContext, get_base_parser, gui_enabled, server_loop
+from CommonClient import CommonContext, get_base_parser, gui_enabled, server_loop
 from NetUtils import RawJSONtoTextParser
 from websockets.exceptions import ConnectionClosed
 
-from .game import GAME, GameWatcher, MunnySync, game_status, inventory_log, managed_item_ids, open_game
+from .bridge import GameplaySync
+from .constants import GAME
+from .diagnostics import inventory_log
+from .inventory import GameWatcher
+from .item_policy import managed_item_ids
+from .munny import MunnySync
 from .gameplay import Gameplay
-from .Items import get_all_items
+from .commands import MomodoraCommands, item_name
 from .toasts import send_toast
 
 logger = logging.getLogger("Client")
 LIVE_MAP_ENABLED = True
 FOUND_TOAST_ENABLED = False  # Native pickup dialogue shows the local reward.
 
-
-ITEM_NAMES = {item.code: name for name, item in get_all_items().items()}
-
-
-# Launcher commands and user-facing inspection.
-def item_name(item):
-    return ITEM_NAMES.get(item, f"item {item}")
-
-
-class MomodoraCommands(ClientCommandProcessor):
-    def _cmd_map(self):
-        """Open the live Momodora progress map in your browser."""
-        asyncio.create_task(self.ctx.open_map())
-        return True
-
-    def _cmd_game(self):
-        """Inspect the attached Momodora 1.07 save."""
-        async def display():
-            try:
-                self.output(await game_status(item_name))
-            except (RuntimeError, OSError, asyncio.TimeoutError) as error:
-                self.output(str(error) or type(error).__name__)
-
-        asyncio.create_task(display())
-
-    def _cmd_toast(self, mode="test"):
-        """Show a test toast, or use /toast on or /toast off."""
-        if mode in ("on", "off"):
-            self.ctx.toasts_enabled = mode == "on"
-            self.output(f"Item toasts are {'on' if self.ctx.toasts_enabled else 'off'}.")
-        elif mode == "test":
-            self.ctx.show_toast("Momodora Archipelago toast test", force=True)
-            self.output("Sent a test toast to Momodora.")
-        else:
-            self.output("Usage: /toast test, /toast on, or /toast off")
-
-    def _cmd_shop(self):
-        """Alias for /shops."""
-        self._cmd_shops()
-
-    def _cmd_shops(self):
-        """Inspect randomized shop placements received from the server."""
-        self.ctx.show_shop_placements()
-
-        async def stock():
-            try:
-                async with open_game() as game:
-                    entries = await game.request("shop-stock")
-                self.output(f"Live shop source IDs and values: {entries}" if entries else "No shop stock in this room.")
-            except (RuntimeError, OSError, asyncio.TimeoutError) as error:
-                self.output(str(error) or type(error).__name__)
-
-        asyncio.create_task(stock())
-
-    def _cmd_inventory_sync(self, mode=""):
-        """Use /inventory_sync on to enable inventory recovery or off to disable it."""
-        if mode in ("on", "off"):
-            self.ctx.sync_inventory = mode == "on"
-            if self.ctx.inventory_watcher:
-                self.ctx.inventory_watcher.invalidate_sync()
-        self.output(f"Automatic inventory restoration is {'on' if self.ctx.sync_inventory else 'off'}.")
-
-    def _cmd_verbose(self, mode=""):
-        """Use /verbose on or /verbose off to show or hide watcher messages."""
-        if mode in ("on", "off"):
-            self.ctx.verbose = mode == "on"
-        elif mode:
-            self.output("Usage: /verbose on or /verbose off")
-            return
-        self.output(f"Verbose logging is {'on' if self.ctx.verbose else 'off'}.")
 
 
 # Room lifecycle, history tracking, and launcher integration.
@@ -96,6 +31,7 @@ class MomodoraContext(CommonContext):
     command_processor = MomodoraCommands
 
     def __init__(self, address, password):
+        """Initialize the room, tracker, and history fields before a server session exists."""
         super().__init__(address, password)
         self.progress_map = None
         if LIVE_MAP_ENABLED:
@@ -112,7 +48,7 @@ class MomodoraContext(CommonContext):
         self.sent_visits = set()
         self.base_offset = None
         self.history_ready = False
-        self.sync_inventory = True
+        self.gameplay_sync = GameplaySync()
         self.history_length = 0
         self.history_probe = None
         self.munny = None
@@ -127,39 +63,45 @@ class MomodoraContext(CommonContext):
         self.last_confirmed_check = None
 
     def report(self, message):
+        """Expose watcher diagnostics in the console when verbose output is enabled."""
         if self.verbose:
             logger.info(message)
 
     async def open_map(self):
+        """Start or reuse the loopback Item Tracker and open its browser view."""
         if self.progress_map is None:
             logger.info("The live map is disabled in this build.")
             return
         try:
             url = await self.progress_map.start()
         except (ImportError, OSError) as error:
-            logger.error("Could not start the progress map: %s", error)
+            logger.error("Could not start the Item Tracker: %s", error)
             return
-        logger.info("Momodora progress map: %s", url)
+        logger.info("Item Tracker: %s", url)
         await asyncio.to_thread(webbrowser.open, url)
 
     def show_toast(self, message, *spans, force=False):
-        if self.toasts_enabled or force:
+        """Route notifications to the game overlay without making UDP delivery a room failure."""
+        if self.gameplay_sync.enabled and (self.toasts_enabled or force):
             try:
                 send_toast(message, *spans)
             except OSError as error:
                 logger.warning("Could not deliver the Momodora toast: %s", error)
 
     def toast_span(self, text, **fields):
+        """Attach a color when Archipelago supplies presentation metadata for the span."""
         node = {"text": text, **fields}
         name = self.toast_parser.handle_node(node)
         return " ".join(name.split()), node["color"]
 
     def toast_player(self, slot):
+        """Resolve a player's display name for an in-game message."""
         if slot in self.player_names:
             return self.toast_span(str(slot), type="player_id")
         return self.toast_span("Archipelago" if slot == 0 else str(slot), type="player_name")
 
     def toast_location(self, location):
+        """Notify the player when a reported location is confirmed by the server."""
         placement = self.locations_info.get(location)
         if placement:
             item = self.toast_span(str(placement.item), type="item_id",
@@ -176,9 +118,11 @@ class MomodoraContext(CommonContext):
             self.show_toast(f"Checked {name}")
 
     def toast_attached(self):
+        """Send the attachment notification even when item toasts are disabled."""
         self.show_toast("Momodora RUtM Client connected to the game", force=True)
 
     def toast_restored(self, names):
+        """Summarize inventory restored to the loaded save without flooding the overlay."""
         if len(names) > 3:
             self.show_toast(f"Restored {len(names)} Archipelago item types")
             return
@@ -193,6 +137,7 @@ class MomodoraContext(CommonContext):
         self.show_toast("Restored ", *spans)
 
     def toast_received(self, first):
+        """Notify for new deliveries after the initial history has been accounted for."""
         new_items = [entry for entry in self.items_received[first:]
                      if entry.player != self.slot and entry.item - self.base_offset != 55]
         if self.inventory_watcher and self.toasts_enabled:
@@ -205,6 +150,7 @@ class MomodoraContext(CommonContext):
             self.show_toast("Received ", item, (" from ", None), self.toast_player(entry.player))
 
     async def configure_gameplay(self):
+        """Enable the slot's DeathLink settings and request scout data for native labels."""
         await self.update_death_link(bool(self.world_settings.get("deathlink")))
         if self.slot is not None and self.base_offset is not None:
             wanted = {self.base_offset + index for index in range(84)}
@@ -213,6 +159,7 @@ class MomodoraContext(CommonContext):
                 await self.send_msgs([{"cmd": "LocationScouts", "locations": locations, "create_as_hint": 0}])
 
     async def probe_room_state(self, key, munny):
+        """Request stored room values and the probe used to settle an empty item history."""
         if munny.active:
             keys = [key, munny.key]
             if self.position_session is not None:
@@ -220,6 +167,7 @@ class MomodoraContext(CommonContext):
             await self.send_msgs([{"cmd": "Get", "keys": keys}])
 
     def show_shop_placements(self):
+        """Report the locations and placements currently known for the shop."""
         if self.base_offset is None:
             logger.info("Connect to a Momodora slot first.")
             return
@@ -233,28 +181,34 @@ class MomodoraContext(CommonContext):
                             "checked" if location in self.checked_locations else "available")
 
     def on_deathlink(self, data):
+        """Hand off a death event for application when the game can accept the write."""
         super().on_deathlink(data)
-        if self.slot is not None and self.world_settings.get("deathlink"):
+        if self.gameplay_sync.enabled and self.slot is not None and self.world_settings.get("deathlink"):
             self.gameplay.linked_death = data.get("source", "another player")
 
     async def server_auth(self, password_requested=False):
+        """Authenticate the selected Momodora slot through CommonContext."""
         if password_requested and not self.password:
             await super().server_auth(password_requested)
         await self.get_username()
         await self.send_connect()
 
     def room_scope(self):
+        """Identify the authenticated world slot independently of temporary disconnects."""
         return (self.server_address, self.server_seed_name, self.team, self.slot)
 
     @property
     def position_key(self):
+        """Build the per-team and per-slot key for the latest game room."""
         return f"momo4_current_room_{self.team}_{self.slot}"
 
     @property
     def visits_key(self):
+        """Build the per-team and per-slot key for the persistent explored room set."""
         return f"momo4_visited_rooms_{self.team}_{self.slot}"
 
     def observe_visits(self, value):
+        """Merge server-confirmed visits while retaining locally observed ones awaiting storage."""
         if isinstance(value, dict):
             self.visited_rooms.update(
                 int(room) for room, visited in value.items()
@@ -265,6 +219,7 @@ class MomodoraContext(CommonContext):
         self.sent_visits.difference_update(self.visited_rooms)
 
     async def publish_room(self, room):
+        """Update live position and explored rooms using separate server operations."""
         session = self.position_session
         if session is None or self.base_offset is None:
             return
@@ -295,6 +250,7 @@ class MomodoraContext(CommonContext):
             self.sent_room = room
 
     def observe_confirmations(self, locations):
+        """Accumulate newly confirmed locations for the current world scope."""
         # AP sends a batch of IDs without individual confirmation timestamps.
         for location in locations:
             if location in self.server_locations and location not in self.confirmed_checks:
@@ -302,6 +258,7 @@ class MomodoraContext(CommonContext):
                 self.confirmed_checks.add(location)
 
     def on_package(self, cmd, args):
+        """Update history and room state before the watchers act on the next poll."""
         if self.munny:
             self.munny.receive(cmd, args)
         if cmd == "Connected":
@@ -325,7 +282,6 @@ class MomodoraContext(CommonContext):
             self.gameplay.linked_death = None
             if not self.gameplay.save_sync or self.gameplay.scope != self.room_scope():
                 self.gameplay.previous = None
-            self.gameplay.pickup = None
             self.gameplay.shop_dialogue_checks.clear()
             if self.confirmation_scope != scope:
                 self.confirmation_scope = scope
@@ -337,6 +293,8 @@ class MomodoraContext(CommonContext):
             self.world_settings = args.get("slot_data", {})
             self.base_offset = self.world_settings.get("base_offset")
             asyncio.create_task(self.configure_gameplay())
+            # Connected supplies slot settings but not proof that item replay is
+            # complete. A premature trim could remove items the player still owns.
             self.history_ready = False
             self.history_length = 0
             if self.inventory_watcher:
@@ -344,11 +302,13 @@ class MomodoraContext(CommonContext):
                 self.inventory_watcher.announced_deliveries.clear()
             self.history_probe = "momo4_history_" + uuid4().hex
             asyncio.create_task(self.probe_room_state(self.history_probe, self.munny))
+        # Position replies can arrive after a reconnect. Only the active
+        # position session may update the map marker or explored rooms.
         elif (cmd == "SetReply" and self.position_session is not None
               and args.get("position_session") == self.position_session):
             value = args.get("value")
             if args.get("key") == self.position_key:
-                self.current_room = value if type(value) is int and value >= 0 else None
+                self.current_room = value if self.gameplay_sync.enabled and type(value) is int and value >= 0 else None
             elif args.get("key") == self.visits_key:
                 self.observe_visits(value)
         elif cmd == "RoomUpdate":
@@ -382,6 +342,7 @@ class MomodoraContext(CommonContext):
         super().on_package(cmd, args)
 
     async def disconnect(self, allow_autoreconnect=False):
+        """Invalidate game synchronization while the server session is offline."""
         self.position_session = None
         self.current_room = None
         if self.munny:
@@ -394,21 +355,47 @@ class MomodoraContext(CommonContext):
         await super().disconnect(allow_autoreconnect)
 
     def managed_items(self):
+        """Resolve the item IDs the watcher may trim for the current slot settings."""
         if self.base_offset is None:
             return set()
         locations = {location - self.base_offset for location in self.server_locations}
         return managed_item_ids(self.world_settings, locations)
 
     def earned_items(self):
+        """Expose local item IDs only after the full room history is ready."""
         if self.server and self.history_ready and self.base_offset is not None:
             return [entry.item - self.base_offset for entry in self.items_received]
         return None
 
+    async def set_gameplay_sync(self, enabled):
+        """Change the bridge gate and reset live observations before the next poll."""
+        async def pause(connect):
+            """Reset live observations even if the game defers native cleanup."""
+            try:
+                await self.gameplay.pause(connect)
+            finally:
+                if self.inventory_watcher:
+                    self.inventory_watcher.invalidate_sync()
+                    self.inventory_watcher.reset_inventory_tracking()
+                if self.munny:
+                    self.munny.save_loaded = False
+                    self.munny.deaths = None
+                self.current_room = None
+
+        try:
+            await self.gameplay_sync.set_enabled(enabled, pause)
+        finally:
+            if not enabled and not self.gameplay_sync.enabled:
+                await self.publish_room(None)
+
     def readiness(self, connected, watcher):
+        """Report the first prerequisite blocking normal play."""
+        if not self.gameplay_sync.enabled:
+            return "Gameplay sync off. Use /gameplay_sync on to resume."
         if not connected:
             return "Waiting for room. Connect to your Momodora slot."
         if not watcher or not watcher.bridge_connected:
-            return "Bridge unavailable. Start Momodora and the memory bridge."
+            return "Memory Bridge unavailable. Start Momodora and the Memory Bridge."
         if watcher.game_version == "Unsupported":
             return "Unsupported game version. Launch Momodora 1.07."
         if watcher.bridge_writable is False:
@@ -417,8 +404,6 @@ class MomodoraContext(CommonContext):
             return "Waiting for game. Launch Momodora 1.07."
         if not watcher.loaded_on_previous_poll:
             return "At the title screen. Load a save or start a new game."
-        if not self.sync_inventory:
-            return "Inventory sync paused. Use /inventory_sync on to resume."
         if not self.history_ready:
             return "Waiting for room items. Inventory sync will start automatically."
         if watcher.inventory_state == "Paused during dialogue":
@@ -428,6 +413,7 @@ class MomodoraContext(CommonContext):
         return None
 
     def status_panel(self):
+        """Combine room, game, and inventory observations into summary and detail rows."""
         connected = bool(self.server and self.slot is not None and self.base_offset is not None)
         watcher = self.inventory_watcher
         gameplay = self.gameplay
@@ -447,7 +433,9 @@ class MomodoraContext(CommonContext):
             enabled = self.server_locations
             confirmed = self.checked_locations & enabled
             pending = (gameplay.pending_checks & self.missing_locations) if same_scope else set()
-            checks = f"Checks {len(confirmed)}/{len(enabled)} confirmed · {len(pending)} awaiting server"
+            checks = f"Checks {len(confirmed)}/{len(enabled)} confirmed · {len(pending)} pending"
+            if same_scope and gameplay.save_sync:
+                checks += f" · {len(gameplay.temporary_checks)} temporary"
         else:
             checks = "Checks unavailable"
         lines.append(checks)
@@ -455,6 +443,8 @@ class MomodoraContext(CommonContext):
         build = watcher.bridge_build if watcher else None
         pid = watcher.process if watcher else None
         bridge = "connected" if watcher and watcher.bridge_connected else "unavailable"
+        if not self.gameplay_sync.enabled:
+            bridge = "paused"
         writable = watcher.bridge_writable if watcher else None
         writes = {True: "write enabled", False: "read-only", None: "write status unknown"}[writable]
         if watcher and watcher.loaded_on_previous_poll:
@@ -464,7 +454,7 @@ class MomodoraContext(CommonContext):
         else:
             save = "Save unknown"
         inventory = watcher.inventory_state if connected and watcher else "Waiting for room"
-        if connected and not self.sync_inventory:
+        if connected and not self.gameplay_sync.enabled:
             inventory = "Paused"
         details = [
             f"Game {version or 'unknown'} · Bridge {bridge}, {writes}",
@@ -484,6 +474,7 @@ class MomodoraContext(CommonContext):
         return "\n".join(lines), "\n".join(details)
 
     def make_gui(self):
+        """Extend the shared Archipelago window with Momodora status and tracker controls."""
         from kvui import GameManager  # Set up Archipelago's frozen Kivy environment first.
 
         from kivy.clock import Clock
@@ -496,6 +487,7 @@ class MomodoraContext(CommonContext):
             base_title = "Archipelago Momodora RUtM Client"
 
             def build(self):
+                """Add the Momodora status controls to the standard Archipelago window."""
                 root = super().build()
                 panel = BoxLayout(orientation="vertical", size_hint_y=None, padding=(dp(10), dp(3)))
                 panel.bind(minimum_height=panel.setter("height"))
@@ -516,12 +508,14 @@ class MomodoraContext(CommonContext):
                 details = MDLabel(size_hint_y=None, halign="left")
 
                 def refresh(_dt=0):
+                    """Refresh labels using the current context while the GUI is active."""
                     overview, diagnostic = self.ctx.status_panel()
                     summary.text = overview
                     if details.parent:
                         details.text = diagnostic
 
                 def toggle_details(_button):
+                    """Show or hide the diagnostic detail rows."""
                     if details.parent:
                         panel.remove_widget(details)
                         button_text.text = "Details"
@@ -539,6 +533,7 @@ class MomodoraContext(CommonContext):
                 return root
 
             def on_stop(self):
+                """Cancel the scheduled status refresh before the window is destroyed."""
                 refresh = getattr(self, "status_refresh", None)
                 if refresh is not None:
                     refresh.cancel()
@@ -549,6 +544,7 @@ class MomodoraContext(CommonContext):
 
 # Start and stop the server connection and local game watchers together.
 async def main(args):
+    """Start the server loop and both game watchers under one Launcher context."""
     context = MomodoraContext(args.connect, args.password)
     context.auth = args.name
     context.server_task = asyncio.create_task(server_loop(context), name="Archipelago server")
@@ -561,10 +557,11 @@ async def main(args):
         logger.warning("Could not open inventory diagnostics: %s", error)
 
     context.inventory_watcher = GameWatcher(
-        context.earned_items, context.report, lambda: context.sync_inventory, item_name,
+        context.earned_items, context.report, lambda: context.gameplay_sync.enabled, item_name,
         audit=audit, managed_items=context.managed_items, on_restore=context.toast_restored,
         on_attach=context.toast_attached, munny_sync=lambda: context.munny,
         trim_guard=context.gameplay.trim_guard, temporary_items=context.gameplay.temporary_items,
+        open_game_func=context.gameplay_sync.open_game, poll_enabled=lambda: context.gameplay_sync.enabled,
     )
     watcher_task = asyncio.create_task(context.inventory_watcher.run(), name="Momodora game watcher")
     gameplay_task = asyncio.create_task(context.gameplay.run(), name="Momodora gameplay watcher")
@@ -577,7 +574,7 @@ async def main(args):
         watcher_task.cancel()
         gameplay_task.cancel()
         await asyncio.gather(watcher_task, gameplay_task, return_exceptions=True)
-        if context.gameplay.shop_stock:
+        if context.gameplay_sync.enabled and context.gameplay.shop_stock:
             try:
                 await context.gameplay.restore_shop()
             except (RuntimeError, OSError, asyncio.TimeoutError):
@@ -588,6 +585,7 @@ async def main(args):
 
 
 def run(*args):
+    """Parse CommonClient arguments and enter the Launcher event loop."""
     parser = get_base_parser(description="Momodora RUtM 1.07 Archipelago Client")
     parser.add_argument("--name", help="Slot name")
     asyncio.run(main(parser.parse_args(args)))

@@ -1,12 +1,18 @@
-"""Game-to-room events for the Momodora 1.07 bridge."""
+"""The Launcher polls the Memory Bridge for live observations and translates them into Archipelago actions. The watcher owns temporary checks, pending reports, native shop and pickup presentation, DeathLink, and goal detection. Inventory writes for delivered rewards are coordinated separately in inventory.py."""
 import asyncio
 from base64 import b64encode
-from dataclasses import dataclass
 from time import monotonic
 
 from BaseClasses import ItemClassification
 
-from .game import BridgeError, open_game
+try:
+    from .bridge import BridgeError
+except ImportError:
+    from bridge import BridgeError
+try:
+    from .game_snapshot import Snapshot
+except ImportError:
+    from game_snapshot import Snapshot
 from .Locations import get_all_locations
 
 BOSS_ROOMS = {53, 73, 141, 193, 153, 104, 97, 212, 232}
@@ -18,7 +24,6 @@ CINDER_KEY_ITEM = 49
 CINDER_KEY_LOCATION = 5
 SOFT_TISSUE_ITEM = 36
 SOFT_TISSUE_LOCATION = 27
-FIRST_BELLFLOWER = 0
 LOCATION_NAMES = {location.code: name for name, location in get_all_locations().items()}
 SHOP_TOKENS = (19, 20, 29, 30)
 SHOP_TITLE_BYTES = 47
@@ -31,48 +36,20 @@ ITEM_CLASSIFICATIONS = (
 
 
 def native_text(line, limit):
+    """Fit text into the game's byte limits without cutting a UTF-8 character."""
     text = " ".join(line.replace("\0", "").split())
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore").encode("utf-8")
 
 
-# The compact bridge payload is the input contract for gameplay decisions.
-@dataclass(frozen=True)
-class Snapshot:
-    room: int
-    saves: float
-    deaths: float
-    health: float
-    cutscene: float
-    conversation: bool
-    bellflower: float
-    saved_bellflower: float
-    sources: frozenset[int]
-    spider: float
-    room_sources: frozenset[int]
-    player_form: float | None = None
-    process: int | None = None
-    munny: int | None = None
-
-    @classmethod
-    def parse(cls, payload):
-        room, saves, deaths, health, cutscene, talking, live, saved, sources, spider, room_sources, *form = payload.split("|")
-        return cls(int(room), float(saves), float(deaths), float(health), float(cutscene),
-                   talking == "True", float(live), float(saved),
-                   frozenset(int(source) for source in sources.split(",") if source), float(spider),
-                   frozenset(int(source) for source in room_sources.split(",") if source),
-                   float(form[0]) if form else None, int(form[1]) if len(form) > 1 else None,
-                   int(form[2]) if len(form) > 2 else None)
-
-
 class Gameplay:
     def __init__(self, context, report):
+        """Keep per-slot queues separate from state tied to the current game process."""
         self.ctx = context
         self.report = report
         self.scope = None
         self.previous = None
-        self.pickup = None
         self.pending_checks = set()
-        self.unsaved_checks = set()
+        self.temporary_checks = set()
         self.saved_reward_checks = set()
         self.next_send = 0
         self.death_tally = 0
@@ -82,26 +59,28 @@ class Gameplay:
         self.goal_sent = False
         self.meow_sent = False
         self.last_error = None
+        self.pickup_labels_dirty = False
         self.pickup_label_room = None
         self.pickup_label_sources = set()
         self.pickup_label_sources_room = None
         self.pickup_label_error = None
         self.shop_room = None
         self.shop_stock = {}
+        self.shop_process = None
         self.shop_ready = False
         self.shop_needs_reset = False
         self.shop_held = set()
         self.shop_dialogue_checks = set()
 
     def reset_world(self, scope):
+        """Drop evidence and pending work when the Archipelago slot changes."""
         self.scope = scope
         self.shop_room = None
         self.shop_ready = False
         self.shop_dialogue_checks.clear()
         self.previous = None
-        self.pickup = None
         self.pending_checks.clear()
-        self.unsaved_checks.clear()
+        self.temporary_checks.clear()
         self.saved_reward_checks.clear()
         self.next_send = 0
         self.death_tally = 0
@@ -115,6 +94,7 @@ class Gameplay:
         self.pickup_label_error = None
 
     async def run(self):
+        """Poll until shutdown and attempt to restore native shop stock before exiting."""
         while True:
             try:
                 await self.poll()
@@ -132,9 +112,11 @@ class Gameplay:
 
     @property
     def save_sync(self):
+        """Read the generation option from the authenticated slot's settings."""
         return bool(self.ctx.world_settings.get("save_sync"))
 
     def trim_guard(self):
+        """Tie inventory writes to the last live observation so a rollback invalidates them."""
         if not self.save_sync:
             return ""
         sample = self.previous
@@ -144,13 +126,16 @@ class Gameplay:
         return f"{sample.process}|{sample.saves:.16g}|{sample.deaths:.16g}|{sources}"
 
     def temporary_items(self):
+        """Keep local scout rewards available until matching item history can supply them."""
         ctx = self.ctx
         if not self.save_sync or self.scope != ctx.room_scope():
             return ()
+        # Match the source location as well as the item ID. A copy delivered
+        # from a different check cannot replace this saved local reward.
         delivered = {(entry.location, entry.item) for entry in ctx.items_received if entry.player == ctx.slot}
         items = []
         resolved = set()
-        for location in self.unsaved_checks | self.saved_reward_checks:
+        for location in self.temporary_checks | self.saved_reward_checks:
             placement = ctx.locations_info.get(location)
             if placement is None:
                 continue
@@ -162,27 +147,31 @@ class Gameplay:
         return items
 
     def discard_unsaved(self):
-        if self.unsaved_checks:
-            self.report(f"Lost {len(self.unsaved_checks)} unsaved location check(s).")
-            self.unsaved_checks.clear()
+        """Clear Temporary Checks after the game rolls back to a save."""
+        if self.temporary_checks:
+            self.report(f"Lost {len(self.temporary_checks)} temporary check(s).")
+            self.temporary_checks.clear()
 
     def bank_checks(self):
-        if self.unsaved_checks:
-            self.pending_checks.update(self.unsaved_checks)
-            self.saved_reward_checks.update(self.unsaved_checks)
-            self.report(f"Saved {len(self.unsaved_checks)} location check(s). Sending to Archipelago.")
-            self.unsaved_checks.clear()
+        """Move bell-saved checks into the send queue while retaining their local rewards."""
+        if self.temporary_checks:
+            self.pending_checks.update(self.temporary_checks)
+            self.saved_reward_checks.update(self.temporary_checks)
+            self.report(f"Saved {len(self.temporary_checks)} location check(s). Sending to Archipelago.")
+            self.temporary_checks.clear()
             self.next_send = 0
 
     async def poll(self):
+        """Process one observation and classify it as a bell save, rollback, or ordinary play before updating checks."""
         ctx = self.ctx
+        if not ctx.gameplay_sync.enabled:
+            return
         if ctx.slot is None or not ctx.server or ctx.base_offset is None:
             if not self.save_sync:
                 self.previous = None
-            self.pickup = None
             self.shop_dialogue_checks.clear()
-            if self.pickup_label_room is not None:
-                async with open_game() as game:
+            if self.pickup_labels_dirty:
+                async with self.ctx.gameplay_sync.open_game() as game:
                     await self.update_pickup_labels(game)
             if self.shop_stock and not self.save_sync:
                 await self.restore_shop()
@@ -199,7 +188,7 @@ class Gameplay:
         munny = ctx.munny if self.save_sync else None
         if munny:
             await munny.flush_saved_balance()
-        async with open_game() as game:
+        async with self.ctx.gameplay_sync.open_game() as game:
             if await game.request("in-game") != "True":
                 if ctx.room_scope() == scope:
                     await ctx.publish_room(None)
@@ -207,7 +196,6 @@ class Gameplay:
                 self.discard_unsaved()
                 if munny:
                     munny.save_loaded = False
-                self.pickup = None
                 self.suppress_death = False
                 self.shop_dialogue_checks.clear()
                 # The game's stock can survive the title screen even if its text
@@ -227,25 +215,22 @@ class Gameplay:
                 sample.process != prior.process or sample.deaths != prior.deaths or sample.saves < prior.saves
             )))
             if munny:
-                if rollback or not ctx.sync_inventory:
+                if rollback:
                     munny.save_loaded = False
                 elif ctx.inventory_watcher and ctx.inventory_watcher.bridge_writable is True:
                     await munny.observe_save(game, sample, saved_at_bell)
-            if ctx.sync_inventory and not rollback and sample.health > 0:
+            if not rollback and sample.health > 0:
                 await self.update_pickup_labels(game, sample)
-            elif self.pickup_label_room is not None:
+            elif self.pickup_labels_dirty:
                 await self.update_pickup_labels(game)
             if rollback:
                 self.discard_unsaved()
                 self.shop_needs_reset = True
-            elif ctx.sync_inventory:
+            else:
                 self.field_checks(sample)
                 await self.soft_tissue_check(game, sample)
                 await self.shop_checks(game, sample)
-            elif not self.save_sync:
-                await self.bellflower(game, sample)
-                if self.shop_stock and not sample.conversation:
-                    await self.release_stock(game)
+            # Include any newly detected pickup or purchase from this same sample.
             if self.save_sync and saved_at_bell:
                 self.bank_checks()
             await self.transformation(sample)
@@ -257,6 +242,7 @@ class Gameplay:
         await self.send_pending()
 
     async def transformation(self, sample):
+        """Announce the first observed form change in this slot."""
         prior = self.previous
         if (self.meow_sent or prior is None or prior.player_form is None or
                 sample.player_form is None or prior.player_form == sample.player_form or
@@ -269,12 +255,13 @@ class Gameplay:
 
     # Convert observed game events into acknowledged Archipelago checks.
     def queue_check(self, source):
+        """Translate a game source into a location and stage it according to Save Sync."""
         ctx = self.ctx
         location = ctx.base_offset + source
         if source not in LOCATION_NAMES or location not in ctx.missing_locations or self.has_queued_check(location):
             return
         if self.save_sync:
-            self.unsaved_checks.add(location)
+            self.temporary_checks.add(location)
             self.report(f"Detected {LOCATION_NAMES[source]}. Save at a bell to send its location check.")
         else:
             self.pending_checks.add(location)
@@ -282,9 +269,11 @@ class Gameplay:
             self.report(f"Detected {LOCATION_NAMES[source]}. Sending its location check.")
 
     def has_queued_check(self, location):
-        return location in self.pending_checks or location in self.unsaved_checks
+        """Treat both unsaved and pending checks as observed to avoid duplicate detection."""
+        return location in self.pending_checks or location in self.temporary_checks
 
     def field_checks(self, sample):
+        """Recognize field pickups from their flags and the rooms where those flags are meaningful."""
         # The bridge never sets this flag when granting Soft Tissue. A pickup
         # made while sync was paused can be reported upon returning to its room.
         if SOFT_TISSUE_LOCATION in sample.room_sources and SOFT_TISSUE_LOCATION in sample.sources:
@@ -308,6 +297,7 @@ class Gameplay:
             self.queue_check(source)
 
     def fallback_pickup_toast(self, source, room):
+        """Show the scouted reward if the Memory Bridge did not apply its native label."""
         if self.pickup_label_sources_room == room and source in self.pickup_label_sources:
             return
         location = self.ctx.base_offset + source
@@ -321,6 +311,7 @@ class Gameplay:
         self.ctx.show_toast(text)
 
     async def soft_tissue_check(self, game, sample):
+        """Recover a check when an early delivered Soft Tissue suppressed the normal pickup."""
         ctx = self.ctx
         source = SOFT_TISSUE_LOCATION
         location = ctx.base_offset + source
@@ -332,35 +323,63 @@ class Gameplay:
         for command in ("inventory", "equipment"):
             items = await game.request(command)
             if any(int(float(item)) == SOFT_TISSUE_ITEM for item in items.split(",") if item):
-                if (int(await game.request("room")) == sample.room and ctx.sync_inventory and
+                if (int(await game.request("room")) == sample.room and
                         ctx.room_scope() == self.scope):
                     self.queue_check(source)
                 return
 
+    async def pause(self, connect):
+        """Drop observations and restore native overrides before vanilla play.
+
+        Keep confirmed and pending check history. Temporary Checks belong to
+        the save we were polling and cannot carry over to a vanilla session.
+        """
+        self.previous = None
+        self.discard_unsaved()
+        self.linked_death = None
+        self.suppress_death = False
+        self.shop_dialogue_checks.clear()
+        if not self.shop_stock and not self.pickup_labels_dirty:
+            return
+        async with connect() as game:
+            await self.update_pickup_labels(game)
+            if self.shop_stock:
+                await self.release_stock(game)
+        if self.shop_stock or self.pickup_labels_dirty:
+            raise BridgeError("The game did not restore all overrides. Close menus or restart Momodora.")
+
     async def restore_shop(self):
-        async with open_game() as game:
+        """Open a bridge session to release the watcher's native shop overrides."""
+        async with self.ctx.gameplay_sync.open_game() as game:
             if await game.request("in-game") != "True":
                 self.shop_needs_reset = True
             elif await game.request("conversation") != "True":
                 await self.release_stock(game)
 
     async def release_stock(self, game):
-        for source, (original, token, _, _) in self.shop_stock.items():
-            if await game.request(f"shop-set {source} {token} {original}") != "True":
-                return
-        if self.shop_stock:
+        """Remove leftover tokens and restore the stock values captured before the overrides."""
+        # The stock snapshots belong to one process. After a restart, do
+        # not clear token IDs from a newly loaded game's inventory.
+        if self.shop_stock and (self.shop_process is None or
+                                await game.request("pid") == str(self.shop_process)):
+            for source, (original, token, _, _) in self.shop_stock.items():
+                if await game.request(f"shop-set {source} {token} {original}") != "True":
+                    return
             tokens = ",".join(str(token) for _, token, _, _ in self.shop_stock.values())
             await game.request("shop-clear " + tokens)
         self.shop_stock.clear()
+        self.shop_process = None
         self.shop_held.clear()
         self.shop_room = None
         self.shop_ready = False
         self.shop_needs_reset = False
 
     def shop_sold_out(self, location):
+        """Hide purchases already observed locally while confirmation is outstanding."""
         return location in self.ctx.checked_locations or self.has_queued_check(location)
 
     def placement_label(self, source):
+        """Resolve scout data through the recipient's item catalog for display in game."""
         ctx = self.ctx
         placement = ctx.locations_info.get(ctx.base_offset + source)
         if placement is None:
@@ -376,6 +395,7 @@ class Gameplay:
         return classification, f"({classification}) {item}"
 
     async def update_pickup_labels(self, game, sample=None):
+        """Refresh the native pickup overrides and record which sources the bridge actually patched."""
         if sample is not None and sample.conversation:
             return
         entries = []
@@ -404,8 +424,13 @@ class Gameplay:
         elif not waiting_for_scout and not entries:
             self.pickup_label_error = None
         room = sample.room if sample is not None else -1
-        if not entries and self.pickup_label_room in (None, room):
+        if not entries and (not self.pickup_labels_dirty or
+                            (sample is not None and self.pickup_label_room == room)):
             return
+        # A lost reply can hide an applied patch. Keep cleanup armed until the
+        # bridge confirms the empty override request.
+        if entries:
+            self.pickup_labels_dirty = True
         try:
             response = await game.request(" ".join(["pickup-labels", str(room), *entries]))
         except BridgeError as error:
@@ -428,6 +453,7 @@ class Gameplay:
                 self.pickup_label_error = None
                 self.pickup_label_room = room if entries else None
                 if not entries:
+                    self.pickup_labels_dirty = False
                     self.pickup_label_sources.clear()
                     self.pickup_label_sources_room = None
             else:
@@ -437,6 +463,7 @@ class Gameplay:
                     self.pickup_label_error = message
 
     def shop_label(self, source):
+        """Encode the shop title and purchase prompt within the bridge's byte limits."""
         title = "Archipelago Item"
         description = "Use /shop in Archipelago."
         placement = self.placement_label(source)
@@ -451,6 +478,7 @@ class Gameplay:
         return b64encode(first_page + b"\0" + second_page).decode("ascii")
 
     async def shop_checks(self, game, sample):
+        """Manage room stock and translate tokens found after dialogue into purchase checks."""
         self.shop_dialogue_checks.clear()
         if sample.conversation and sample.room == self.shop_room and not self.shop_needs_reset:
             sold = {source: token for source, (_, token, _, sold) in self.shop_stock.items() if sold}
@@ -516,45 +544,22 @@ class Gameplay:
             if float(original) in SHOP_TOKENS:
                 continue
             description = self.shop_label(source)
-            if await game.request(f"shop-set {source} {original} {token} {description}") == "True":
-                self.shop_stock[source] = (original, token, description, sold_out)
-            else:
+            # Record the prior stock before sending. A lost reply can leave a
+            # token installed, so give the next poll or pause enough to undo it.
+            self.shop_process = sample.process
+            self.shop_stock[source] = (original, token, description, sold_out)
+            try:
+                applied = await game.request(f"shop-set {source} {original} {token} {description}")
+            except (BridgeError, OSError, asyncio.TimeoutError):
+                self.shop_needs_reset = True
+                raise
+            if applied != "True":
+                del self.shop_stock[source]
                 ready = False
         self.shop_ready = ready
 
-    async def bellflower(self, game, sample):
-        ctx = self.ctx
-        location = ctx.base_offset + FIRST_BELLFLOWER
-        if sample.room != 25:
-            self.pickup = None
-            return
-        received_check = location in ctx.checked_locations or location in self.pending_checks
-        if location not in ctx.missing_locations and not received_check:
-            return
-
-        prior = self.previous
-        if (prior and prior.room == sample.room and prior.saves == sample.saves and prior.deaths == sample.deaths
-                and FIRST_BELLFLOWER not in prior.sources and FIRST_BELLFLOWER in sample.sources):
-            self.pickup = prior
-
-        placement = ctx.locations_info.get(location)
-        if self.pickup is None or placement is None or sample.conversation:
-            return
-        belongs_here = ctx.slot_concerns_self(placement.player)
-        keeps_bellflower = not received_check and belongs_here and placement.item == ctx.base_offset + 4
-        if not keeps_bellflower:
-            result = await game.request(
-                f"replace-bellflower {self.pickup.bellflower} {self.pickup.saved_bellflower}"
-            )
-            if result != "True":
-                return
-        self.pickup = None
-        if received_check:
-            self.report("Removed the vanilla Bellflower from an already checked location.")
-            return
-        self.queue_check(FIRST_BELLFLOWER)
-
     async def send_pending(self):
+        """Retry pending checks until the room confirms them in its checked locations."""
         ctx = self.ctx
         acknowledged = self.pending_checks & ctx.checked_locations
         if acknowledged:
@@ -569,6 +574,7 @@ class Gameplay:
 
     # Apply room rules that affect death handling and completion.
     async def deaths(self, game, sample):
+        """Apply DeathLink and Fast Kill while preventing an injected death from being echoed."""
         ctx = self.ctx
         settings = ctx.world_settings
         prior = self.previous
@@ -603,6 +609,7 @@ class Gameplay:
             await game.request(f"kill {sample.room}")
 
     async def goal(self, sample):
+        """Report completion after the final boss, configured goal, and server confirmation agree."""
         ctx = self.ctx
         if sample.room == FINAL_BOSS_ROOM and sample.cutscene == 1000:
             self.final_boss_seen = True

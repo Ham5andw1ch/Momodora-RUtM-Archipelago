@@ -1,4 +1,4 @@
-"""Read-only browser tracker backed by the connected Momodora slot."""
+"""The Item Tracker serves browser assets and slot snapshots on loopback. Reachability uses the packaged APWorld rules. Browser rendering and map geometry live in tracker_web."""
 import asyncio
 import json
 import re
@@ -13,7 +13,7 @@ from Utils import user_path
 
 from . import Momo4World
 from .Items import BASE_OFFSET
-from .game import FINAL_BOSS_CLEAR
+from .constants import FINAL_BOSS_CLEAR
 from .Locations import locations_by_region
 from .Settings import Goal, HardMode, IvoryBugs, VitalityFragments
 
@@ -36,7 +36,9 @@ class Reachability:
     """Rebuild the APWorld graph for this slot and evaluate its current inventory."""
 
     def __init__(self, settings, location_ids):
+        """Build a single-slot graph using the APWorld rules and server locations."""
         def has_category(field):
+            """Infer enabled options from the server's locations when rebuilding the graph."""
             return any(getattr(location, field) and location.code + BASE_OFFSET in location_ids
                        for locations in locations_by_region.values() for location in locations.values())
 
@@ -64,9 +66,11 @@ class Reachability:
         self.park_entrance = self.multiworld.get_entrance(PARK, PLAYER)
 
     def evaluate(self, received):
+        """Rebuild collection state from delivered items and compare reachability with the optional Garden skip."""
         inventory = Counter(entry.item for entry in received)
 
         def reachable():
+            """Evaluate location rules with the observed quantities and no event sweep."""
             state = CollectionState(self.multiworld)
             for code, count in inventory.items():
                 name = self.item_names.get(code)
@@ -95,6 +99,7 @@ class Reachability:
 
 class ProgressMap:
     def __init__(self, context):
+        """Bind the local tracker lifetime and snapshot data to the Launcher context."""
         self.context = context
         self.runner = None
         self.url = None
@@ -103,6 +108,7 @@ class ProgressMap:
         self.start_lock = asyncio.Lock()
 
     async def start(self):
+        """Bind an HTTP server on loopback for the tracker assets and JSON endpoints."""
         from aiohttp import web
 
         async with self.start_lock:
@@ -123,11 +129,13 @@ class ProgressMap:
         return self.url
 
     async def close(self):
+        """Release the HTTP runner when the Launcher session shuts down."""
         async with self.start_lock:
             if self.runner is not None:
                 await self.runner.cleanup()
 
     def snapshot(self):
+        """Project the authenticated slot into JSON, evaluating logic only after item history is ready."""
         ctx = self.context
         if not ctx.server or ctx.slot is None or ctx.base_offset is None:
             self.graph_key = self.graph = None
@@ -174,6 +182,7 @@ class ProgressMap:
         }
 
     def check_host(self, request):
+        """Reject requests whose Host does not identify the local tracker."""
         from aiohttp import web
 
         if request.headers.getall("Host", []) != [self.url.removeprefix("http://")]:
@@ -181,10 +190,12 @@ class ProgressMap:
 
     @staticmethod
     def palette_path():
+        """Locate the tracker palette file used by the local editor."""
         return Path(user_path("momodora-map", "palette.json"))
 
     @staticmethod
     def valid_palette(colors):
+        """Accept only known area names and CSS hex colors."""
         areas = json.loads(pkgutil.get_data(__package__, "tracker_web/area-colors.json"))
         keys = PALETTE_KEYS | {f"area:{area}" for area in areas}
         return (isinstance(colors, dict) and colors.keys() <= keys
@@ -192,6 +203,7 @@ class ProgressMap:
                         for color in colors.values()))
 
     async def set_palette(self, request):
+        """Validate the editor's palette before persisting it."""
         from aiohttp import web
 
         self.check_host(request)
@@ -210,6 +222,7 @@ class ProgressMap:
 
     @staticmethod
     def write_json(path, data):
+        """Replace the JSON file after writing the full new document."""
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
             temporary = Path(file.name)
@@ -221,10 +234,12 @@ class ProgressMap:
 
     @staticmethod
     def mapping_path():
+        """Locate the data file shared by the map and room-mapping editor."""
         return Path(user_path("momodora-map", "room-mapping.json"))
 
     @staticmethod
     def read_mapping():
+        """Load the room-to-map data for the local editor."""
         try:
             return json.loads(ProgressMap.mapping_path().read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -232,6 +247,7 @@ class ProgressMap:
 
     @staticmethod
     def valid_mapping(data):
+        """Check the mapping structure and identifier types before accepting browser edits."""
         if (not isinstance(data, dict) or data.keys() != {"version", "revision", "tiles"}
                 or data["version"] != 1 or type(data["revision"]) is not int
                 or not isinstance(data["tiles"], dict)):
@@ -240,6 +256,7 @@ class ProgressMap:
         tiles = {f"{left},{top}" for left, top, _ in layout["pieces"]}
 
         def room_id(value):
+            """Check that an edited room ID fits the supported numeric range."""
             return type(value) is int and 0 <= value <= 2147483647
 
         for tile, entry in data["tiles"].items():
@@ -266,6 +283,7 @@ class ProgressMap:
         return True
 
     async def set_room_mapping(self, request):
+        """Validate and save the local editor's room mapping."""
         from aiohttp import web
 
         self.check_host(request)
@@ -286,6 +304,7 @@ class ProgressMap:
         return web.json_response({"revision": data["revision"]}, headers={"Cache-Control": "no-store"})
 
     async def respond(self, request):
+        """Serve tracker state, editor data, and packaged assets from known routes."""
         from aiohttp import web
 
         self.check_host(request)

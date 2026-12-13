@@ -1,4 +1,4 @@
-"""Serve the tracker UI with synthetic state for local layout work."""
+"""Serve the Item Tracker with sample slot data for browser layout and mapping work without a game or Archipelago connection."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +35,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
     palette = {}
 
     def send_content(self, body, content_type):
+        """Send a complete byte response with its content type and length."""
         self.send_response(200)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -43,9 +44,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_json(self, data):
+        """Use the same response path for preview state and editor replies."""
         self.send_content(json.dumps(data).encode(), "application/json")
 
     def do_GET(self):
+        """Serve browser assets and a sample tracker snapshot."""
         if self.path == "/state.json":
             checks = [
                 dict(id=source, source=source, name=name, region=region,
@@ -69,6 +72,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_PUT(self):
+        """Persist local editor changes using the same validation as the Launcher tracker."""
         if self.path != "/palette.json":
             self.send_error(404)
             return

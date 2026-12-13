@@ -1,6 +1,6 @@
 # Python client architecture
 
-This folder contains two clients for the same bridge: the Archipelago Launcher client with gameplay features, and a smaller standalone terminal client for status/inventory reconciliation. The packaging script adds the Launcher client to the upstream APWorld without replacing the upstream world rules.
+This folder contains two clients for the same bridge: the Archipelago Launcher client with gameplay features, and a smaller standalone terminal client for status/inventory reconciliation. The build packages this repository’s Momodora world and Launcher client together.
 
 ## Launcher flow
 
@@ -11,7 +11,7 @@ flowchart TD
     Server[Archipelago server loop]
     Inventory[GameWatcher<br/>history-gated inventory sync]
     Gameplay[Gameplay<br/>checks, shops, DeathLink, goal]
-    Bridge[game.py MemoryHost client]
+    Bridge[bridge.py TCP transport]
     Host[C# bridge<br/>127.0.0.1:43807]
     Toast[UDP toast sender<br/>127.0.0.1:43808]
 
@@ -25,49 +25,56 @@ flowchart TD
     Context --> Toast
 ```
 
-Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `game.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
+Inventory writes wait until the server's item history is known and a loaded save has settled. Gameplay polling starts automatically for a connected Momodora slot and uses observed game snapshots to queue checks, handle shop stock, apply DeathLink/fast-kill behavior, and report the room goal. The standalone client in `client.py` talks directly to the room and reuses `inventory.GameWatcher`, but does not include the Launcher commands, gameplay watcher, or toast integration.
 
-Both clients retrieve `momo4_munny_<team>_<slot>` with the initial room
-probe. The game watcher waits for a settled save and a writable bridge.
-An absent key is read as zero. The room balance takes precedence after
-connecting, loading a save, or respawning. Live balance
-changes are sent as absolute replacements through Archipelago data storage.
-The synchronizer waits for `SetReply` and retries the same value if needed.
-No item delivery or location check is involved.
+The Launcher routes polling and game diagnostics through the `GameplaySync`
+gate in `bridge.py`. A pause waits for the active session, closes the gate,
+and allows one cleanup session to restore temporary native overrides.
+Failed cleanup leaves the gate closed. The Launcher drops live observations
+and Temporary Checks, preserves pending check reports, and suppresses
+in-game notifications and incoming DeathLink while paused. Resume starts
+from a fresh game observation. The first Bellflower uses ordinary field-check
+detection and inventory reconciliation.
 
-For Save Sync slots, the Launcher uses the balance in the same gameplay
-snapshot that identifies the bell save. Runtime changes stay local.
-The latest bell balance becomes the restore target immediately and remains
-queued for data storage until acknowledged, including during a same-room
-reconnect. A newer bell save can supersede an unacknowledged balance
-without publishing the wallet's later unsaved changes.
+Both clients retrieve the slot's **Munny Balance** from Archipelago data
+storage using `momo4_munny_<team>_<slot>`. An absent key is read as zero. The
+watcher waits for a settled save and a writable Memory Bridge. It sends
+balance changes as absolute replacements and retries the same value until
+the server confirms it with `SetReply`.
 
-The packaged generator extends the upstream option dataclass with the
-`save_sync` toggle and places it in slot data. The Launcher gameplay watcher
-retains detected field checks and shop receipts in an unsaved set. An increase
-in the save counter promotes them to the normal server acknowledgment and
-retry queue, including when the bell simultaneously resets the death counter.
-Death, title screen, or a replacement game process discards the
-unsaved set. The live client holds the queue in memory, so keep it running
-through saving and server acknowledgment.
+With Save Sync enabled, the **Temporary Munny Balance** stays in the game
+until a bell save. The Launcher reads the value and save counter from the
+same snapshot. The bell-saved value immediately becomes the restore target,
+including during reconnect, until Archipelago confirms it as the Munny
+Balance. A newer bell save can supersede a value awaiting confirmation.
 
-The inventory watcher adds scouted local rewards from queued checks to
-the room's delivered item totals for trim and reconcile. Scouted remote
-rewards contribute no local items. After a bell, the client retains the
-temporary local entitlement until item history includes that reward from
-the same location and sender. The bridge verifies the process, save and
-death counters, and live pickup flags for trimming and temporary grants.
-The terminal client leaves game memory alone for Save Sync slots because
-it lacks the gameplay watcher.
+The APWorld defines `save_sync` in its options and sends the setting in slot data. The Launcher gameplay watcher
+keeps detected field checks and shop receipts as **Temporary Checks** until
+the game reports a bell save. A save moves them to **pending checks**, which
+the client sends and retries until the server confirms them. The save still
+counts when the bell also resets the death counter. Death, a return to the
+title screen, or a replacement game process discards temporary checks. The
+client holds both sets in memory, so keep it running through confirmation.
+
+The inventory watcher includes **Temporary Items** from Temporary Checks
+when calculating how many items the slot should hold. After a bell save, it
+keeps those saved rewards available until item history contains the matching
+location and sender. The Memory Bridge checks the process, save counter,
+death counter, and pickup flags before trimming or granting items. Save
+Sync relies on the Launcher gameplay watcher.
 
 Fresh Spring Leaf grants can set the same save flag as bathing the Maple Leaf.
 Cinder Key reconciliation can set the key's pickup flag at its door. If the
 slot has received the relevant item, the watcher can use the already-set
-flag when the player visits the room of its still-pending check.
+flag when the player visits the room of its missing check.
 
 The inventory watcher passes the slot's managed and received item IDs to the
 bridge. In a key's door room, the bridge uses those IDs to clear stale flags
 for unreceived randomized keys during the inventory trim transaction.
+
+The bridge also exposes a guarded, manual `clear-garden-key-flag` diagnostic
+for testing the shared Garden Key pickup/door flag in live memory. It is not
+part of normal client polling or inventory synchronization.
 
 The bridge honors Choir’s Soft Tissue hand-in flag during inventory trim
 and restoration. This consumes the in-game item while preserving receipt
@@ -75,7 +82,7 @@ history for Archipelago logic. Reloads use the flag from the loaded save.
 
 To handle an early Soft Tissue grant that suppresses the vanilla pickup, the
 gameplay watcher checks the slot's received items and live inventory and
-equipment. It can report the pending check if the player holds the received
+equipment. It can report the missing check if the player holds the received
 item in the pickup room. A set pickup flag in that room also lets gameplay
 recover a pickup made with sync paused.
 
@@ -102,41 +109,69 @@ Incoming DeathLink events are cleared when the room connection changes. An event
 
 ```mermaid
 flowchart LR
-    Upstream[Upstream Momodora APWorld]
-    Local[archipelago_client.py, game.py,<br/>gameplay.py, toasts.py, tracker web assets]
-    Root[Root build.py]
-    BridgeBuild[memory-helper/build_artifacts.py]
-    BridgeOut[memory-helper/out/]
-    Package[build_apworld.py]
+    World[Local APWorld source]
+    Local[Python client modules and tracker web assets]
+    Root[CMake release preset and Ninja]
+    Bridge[memory-bridge target]
+    DLL[startup-dll target]
+    Package[APWorld packaging rule]
     Archive[python-client/out/momo4.apworld]
     Release[out/MomodoraAP.zip]
 
-    Root --> BridgeBuild --> BridgeOut
-    Root --> Package
-    Upstream -->|world rules and data| Package
+    Root --> Bridge
+    Root --> DLL
+    World -->|world rules and data| Package
     Local --> Package
-    BridgeOut --> Package
+    Bridge --> Package
     Package --> Archive --> Release
+    DLL --> Release
 ```
 
-`build_apworld.py` expects the upstream `MomodoraArchipelagoRandomizer` checkout next to this project by default. Override it with `--upstream PATH`. The APWorld is generated at `python-client/out/momo4.apworld`, the bridge files at `memory-helper/out/`, and the release ZIP at root `out/MomodoraAP.zip`. The archive and compiled binaries are generated artifacts; edit the local client source here and the authoritative world logic upstream.
+Edit world rules, IDs, and generation options in [apworld/momo4](../apworld/momo4).
+The build copies the world source verbatim and adds the Launcher modules,
+tracker assets, and matching native bridge. Repeated items are constructed
+individually in `Items.py`. The Karst City Bellflower follows the region
+requirement, and the Cinder-side Whiteleaf vitality fragment belongs to
+Cinder Chambers while retaining its existing location name and ID. The world source
+descends from Ordinary Magician’s MIT-licensed world at revision
+`6146d45e9898ca97f22e394866cacf3614e1e31a`. The original license is included
+with the local sources and packaged APWorld. The project license and
+third-party credits come from the root `LICENSE`.
+
+The build writes the APWorld to `python-client/out/momo4.apworld`, the bridge
+files to `memory-helper/out/`, and the release ZIP to `out/MomodoraAP.zip`.
 
 ## Source map
 
 | File | Responsibility |
 | --- | --- |
-| [archipelago_client.py](archipelago_client.py) | Launcher status panel and commands, Archipelago context, room history, watcher startup/shutdown, and toast routing |
-| [game.py](game.py) | Bridge framing, status calls, item-pool ownership, inventory reconciliation, and periodic inventory watcher |
-| [gameplay.py](gameplay.py) | Snapshot decoding and optional pickup/shop/death/goal event handling |
-| [toasts.py](toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
-| [client.py](client.py) | Optional terminal room client, console commands, and local inventory status/sync; watcher reports are opt-in via `/verbose` |
-| [launcher_entry.py](launcher_entry.py) | Launcher component registered into the upstream world package |
-| [build_apworld.py](build_apworld.py) | Combines upstream rules, local client files, and bridge build artifacts into the APWorld and beta ZIP |
-| [test_game.py](test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
-| [test_client.py](test_client.py) | Standalone terminal client's default-quiet watcher reports and `/verbose` command |
-| [test_slot.py](test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
-| [test_toasts.py](test_toasts.py) | Toast datagram bounds and loopback behavior |
-| [test-room/README.md](test-room/README.md) | Room setup and end-to-end fixture procedure |
+| [archipelago_client.py](../python-client/archipelago_client.py) | Launcher room context, history, watcher startup/shutdown, and toast routing |
+| [commands.py](../python-client/commands.py) | Launcher `/map`, `/game`, `/toast`, `/shops`, `/gameplay_sync`, and `/verbose` command handling |
+| [bridge.py](../python-client/bridge.py) | TCP framing, release handshake, connection lifetime, and bridge protocol errors |
+| [constants.py](../python-client/constants.py) | Shared game name, bridge protocol, release version, and item-pool boundaries |
+| [inventory.py](../python-client/inventory.py) | History-gated inventory reconciliation and the periodic inventory watcher |
+| [munny.py](../python-client/munny.py) | Team-and-slot Munny balance state, acknowledgements, retries, and Save Sync sealing |
+| [item_policy.py](../python-client/item_policy.py) | Managed item membership under the room's Hard Mode, Bug, and Vitality settings |
+| [diagnostics.py](../python-client/diagnostics.py) | User-facing game status and the rotating inventory audit log |
+| [game.py](../python-client/game.py) | Compatibility facade for older imports; new code should use the ownership modules directly |
+| [gameplay.py](../python-client/gameplay.py) | Optional pickup/shop/death/goal event handling and gameplay polling |
+| [game_snapshot.py](../python-client/game_snapshot.py) | Typed decoding of compact bridge gameplay observations |
+| [toasts.py](../python-client/toasts.py) | Bounded loopback UDP datagrams sent to the in-game overlay. `MOMO2` uses ASCII text with optional separators (byte `0x1F` and six RGB hex digits) to change the color of subsequent text. |
+| [client.py](../python-client/client.py) | Optional terminal room client, console commands, and local inventory status/sync; watcher reports are opt-in via `/verbose` |
+| [launcher_entry.py](../apworld/momo4/launcher_entry.py) | Launcher component registered by the local world |
+| [build_apworld.py](../python-client/build_apworld.py) | Packages local world rules, client modules, and native build outputs without rewriting source |
+| [test_game.py](../python-client/test_game.py) | Bridge protocol stub, inventory watcher behavior, managed item pool, and APWorld inventory coverage |
+| [test_build_apworld.py](../python-client/test_build_apworld.py) | Verbatim world packaging and release archive consistency |
+| [test_client.py](../python-client/test_client.py) | Standalone terminal client's default-quiet watcher reports and `/verbose` command |
+| [test_slot.py](../python-client/test_slot.py) | Disposable-room CLI for status, scouting, checks, and fixture setup |
+| [test_toasts.py](../python-client/test_toasts.py) | Toast datagram bounds and loopback behavior |
+| [Test room guide](TEST-ROOM.md) | Room setup and end-to-end fixture procedure |
+
+For a first pass through the Launcher client, read
+`MomodoraContext.on_package`, `Gameplay.poll`, and `GameWatcher.poll` in that
+order. Their docstrings explain what each loop owns. Inline comments identify
+the transitions where reconnects, bell saves, and partial item history affect
+what can be sent or written.
 
 ## Follow the data
 
@@ -153,7 +188,7 @@ when item toasts are turned off.
 
 ## Tests
 
-Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in `test-room/README.md`.
+Run the Python tests from the project root with `python3 -m unittest discover -s python-client -p 'test_*.py'`. `test_slot.py` is a live-room CLI helper, not an automated unit test; use it only with the disposable test room described in [the fixture guide](TEST-ROOM.md).
 
 ## Launcher status and release bundle
 
@@ -184,16 +219,23 @@ watcher reports that it is waiting for the placement before sending a label.
 
 The `bridge-info` query returns write mode and the bridge executable's module build ID before process attachment. The watcher continues using the existing process, in-game, and inventory queries. Shop purchase status uses read-only inventory and equipment observations, while the existing receipt handler consumes tokens after dialogue closes.
 
-The repository's `./build.sh` (Linux) and `build.bat` (Windows) invoke the shared root `build.py` orchestrator. It first calls `memory-helper/build_artifacts.py` for the single-file bridge executable and native DirectX startup proxy with the toast overlay, then calls `build_apworld.py` to embed the Python Launcher client and tracker web assets in the APWorld and package that APWorld, the host under `MomodoraBridge/`, the proxy, setup instructions, and licenses in `MomodoraAP.zip`. Running `build_apworld.py` directly also builds the memory artifacts unless `--skip-memory-build` is supplied. Use `--release-output PATH` to change the ZIP path.
+The [CMake release preset](BUILD.md) uses Ninja to compile and package
+the artifacts. The [native CMake targets](../memory-helper/CMakeLists.txt) own compiler
+options, Windows exports, the embedded bridge version, and the checksum-pinned
+Dear ImGui dependency. The [archive rules](../python-client/CMakeLists.txt)
+schedule `build_apworld.py` for each output using explicit binary paths.
+Changing the DLL alone rebuilds the release ZIP without rebuilding the
+APWorld. Changing the bridge rebuilds both archives. The bridge-only preset
+configures without a native C/C++ toolchain.
 
-## Progress map
+## Item Tracker
 
-`LIVE_MAP_ENABLED` enables the launcher entry point, live tracker server,
+`LIVE_MAP_ENABLED` enables the launcher entry point, Item Tracker server,
 and Archipelago position publishing. The local `tracker_web/preview.py`
 server serves the current source assets and sample state without caching.
 It uses no Archipelago or game connection and holds palette changes in memory.
 
-[tracker.py](tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
+[tracker.py](../python-client/tracker.py) uses aiohttp to serve the bundled map and a read-only JSON snapshot
 on an ephemeral loopback port. The browser polls once per second. The server
 starts on demand from the client and closes on client shutdown. The map
 requires the exact loopback host and sends no room credentials to the browser.
@@ -215,8 +257,14 @@ received items after history sync. It evaluates the documented Garden Key skip
 as a separate route by changing only the park entrance rule, so the check's
 own item requirements still apply. Choir inherits the park gate through
 the second Lubella fight and the Monastery Key gate through Fennel.
+Bellflower - Karst City has no item requirement; reaching the Karst City region
+is sufficient.
+The packaged APWorld assigns Vitality Fragment - Whiteleaf Memorial Park
+(source 44, room 168) to Cinder Chambers logic because it is on the Cinder-side
+sliver. The boulder in room 164 separates that pickup from the rest of the park;
+the second Lubella fight clears the boulder for access to the rest.
 The browser joins the snapshot's AP source
-indices to [rooms.json](tracker_web/rooms.json). Its source table assigns each
+indices to [rooms.json](../python-client/tracker_web/rooms.json). Its source table assigns each
 mapped check to a Momodora 1.07 room ID or a list of merchant room IDs for
 shared shop stock. Linked pins use the same location ID for selection,
 collection status, and progress counts. The room table gives each room's piece
@@ -233,8 +281,8 @@ Vitality Fragment pins use the room pieces for 199 and 210, respectively.
 Ivory Bug 2 is on the western piece (room 214) and Ivory Bug 3 is one piece
 east (room 213).
 The APWorld bundles the coordinate
-table with all 241 room shapes mapped, UI assets, [license notices](../TRACKER-NOTICES.md), and
-[`map-pieces.json`](tracker_web/map-pieces.json). Each occupied 64 × 64 grid
+table with all 241 room shapes mapped, UI assets, [license and tracker credits](../LICENSE), and
+[`map-pieces.json`](../python-client/tracker_web/map-pieces.json). Each occupied 64 × 64 grid
 piece stores its origin and a list of colored rectangles. The browser draws
 each piece as an SVG group and uses the room topology for area colors and
 map navigation. Tile visibility remains available to future live exploration
@@ -259,7 +307,7 @@ survive the tracker opening on a new port.
 
 ### Room shapes, areas, and temporary mapping tools
 
-[map-topology.js](tracker_web/map-topology.js) reads the artwork at its
+[map-topology.js](../python-client/tracker_web/map-topology.js) reads the artwork at its
 native 8 × 8 sample grid per tile. Matching wide openings join tiles into
 room shapes. Matching narrow openings between gray doorposts connect two
 rooms, and closed or mismatched edges are treated as walls. Each room keeps

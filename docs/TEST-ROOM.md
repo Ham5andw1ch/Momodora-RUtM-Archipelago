@@ -11,18 +11,16 @@ with both YAML files staged in a directory by themselves, with **items plando en
 source install:
 
 ```sh
-python -O Generate.py --seed 10408 --plando items --player_files_path /path/to/staged-yamls --outputpath /path/to/output
+python Generate.py --seed 10408 --plando items --player_files_path /path/to/staged-yamls --outputpath /path/to/output
 python MultiServer.py /path/to/output/AP_SEED.zip --host 127.0.0.1 --port 38281 --disable_save
 ```
 
-The source generator's `-O` is needed with this upstream APWorld because it
-reuses item objects for repeatable items and trips a debug assertion.
 `--disable_save` makes a server restart reset all checks and deliveries.
 Close the server normally to end a test.
 
 For a Save Sync test, add `save_sync: true` to the Momodora options in the
 staged `MomodoraTest.yaml` before generating. Pick up the first Bellflower
-and verify the panel shows a check waiting for a bell and the vanilla
+and verify the panel shows a Temporary Check and the vanilla
 Bellflower disappears after the pickup dialogue. Die before saving and
 verify the pickup reappears and TestHarness has received nothing.
 Pick it up again in the same game session after respawning, save at a bell,
