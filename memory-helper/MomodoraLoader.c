@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 void StartOverlayListener(void);
+void InstallRecoveryItem(BYTE *module);
 
 // Resolve the bundled host relative to the DLL and bind its lifetime to the game process.
 static DWORD WINAPI start_bridge(LPVOID module)
@@ -55,6 +56,7 @@ static DWORD WINAPI start_bridge(LPVOID module)
     if (command_length < 0 || command_length >= (int)ARRAYSIZE(command))
         return 1;
 
+    InstallRecoveryItem((BYTE *)game_module);
     StartOverlayListener();
 
     STARTUPINFOW startup = {0};

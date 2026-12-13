@@ -62,7 +62,7 @@ target_compile_options(imgui-dx9 PRIVATE -Os)
 set_target_properties(imgui-dx9 PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
-add_library(startup-dll SHARED MomodoraLoader.c MomodoraOverlay.cpp)
+add_library(startup-dll SHARED MomodoraLoader.c MomodoraOverlay.cpp MomodoraRecovery.c)
 set_target_properties(startup-dll PROPERTIES
     PREFIX ""
     OUTPUT_NAME d3dx9_43

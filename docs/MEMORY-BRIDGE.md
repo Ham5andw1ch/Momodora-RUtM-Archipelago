@@ -11,6 +11,22 @@ Fresh Spring Leaf grants replace Maple Leaf in its existing inventory slot and
 initialize the matching use count. Trimming also repairs saves with both leaves
 and restores Maple Leaf if an unearned upgrade must be removed.
 
+## Return Charm
+
+The Steam 1.07 startup proxy makes the Return Charm available the first time
+the player opens Equipment on a new or existing save. It uses local item ID 33
+and its Archipelago icon. Equip it in an active slot, close the menu, select
+that slot, and use the normal item button. The charm has unlimited uses and
+works without a server connection. It returns the player to the opening forest
+in human form using the current save's live state.
+
+`MomodoraRecovery.c` checks the native inventory and item-use call sites before
+installing its hooks. Those hooks run on the game thread and use the native
+inventory lists and warp routine. The bridge keeps the charm's uses aligned
+during inventory reconciliation. The charm is available whenever the startup
+proxy is installed, including when the client is disconnected or gameplay
+sync is paused.
+
 ## Runtime flow
 
 ```mermaid
@@ -142,6 +158,7 @@ transition the Launcher leaves the listening host idle.
 | [GameMemory.cs](../memory-helper/GameMemory.cs) | 1.07 process attachment, state observations, inventory trim/reconcile, and low-level process memory access |
 | [Sources107.cs](../memory-helper/Sources107.cs) | 83 source IDs mapped to 1.07 field offsets, shop status, and room membership |
 | [MomodoraLoader.c](../memory-helper/MomodoraLoader.c) | 32-bit startup proxy; validates the game image and launches the bridge with a parent PID |
+| [MomodoraRecovery.c](../memory-helper/MomodoraRecovery.c) | Game-thread inventory and active-item hooks for the Return Charm |
 | [MomodoraLoader.def](../memory-helper/MomodoraLoader.def) | D3DX exports forwarded by the startup proxy |
 | [MomodoraOverlay.cpp](../memory-helper/MomodoraOverlay.cpp) | D3D9 hooks, bounded UDP toast receive, and Dear ImGui drawing |
 | [GameMemory.Shops.cs](../memory-helper/GameMemory.Shops.cs) | Shop stock, temporary tokens, and purchase receipts |

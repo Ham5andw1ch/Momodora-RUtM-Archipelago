@@ -728,7 +728,7 @@ namespace Momodora.Memory
         // unlimited sentinel, including for already equipped active items.
         private double ItemMaxUses(long grid, int id)
         {
-            if (!ItemIds.Contains(id))
+            if (!ItemIds.Contains(id) && id != 33) // Local Return Charm is outside the AP item pool.
                 return 0;
             var cell = Read(grid + id * 0x60 + 0x40, 16);
             return BitConverter.ToInt32(cell, 12) == 0 ? BitConverter.ToDouble(cell, 0) : 0;
