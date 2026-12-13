@@ -27,13 +27,26 @@ namespace Momodora.Memory
         {
             var key = Sources107.PickupStringKey(offset);
             var expected = Encoding.ASCII.GetBytes(key + "\0");
+            try
+            {
+                return LookupPickupLabelSlot(0xC, offset, expected, key, room, stage, audit);
+            }
+            catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
+            {
+                return LookupPickupLabelSlot(0x8, offset, expected, key, room, stage, audit);
+            }
+        }
+
+        private long LookupPickupLabelSlot(int path, int offset, byte[] expected, string key,
+            int room, string stage, Action<string> audit)
+        {
             long table = 0, entry = 0;
             int? tag = null;
             byte[] observed = null;
             string failure = null;
             try
             {
-                return ResolvePickupLabelSlot(0xC, offset, expected, out table, out entry, out tag, out observed);
+                return ResolvePickupLabelSlot(path, offset, expected, out table, out entry, out tag, out observed);
             }
             catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
             {
@@ -43,33 +56,14 @@ namespace Momodora.Memory
             finally
             {
                 var result = failure == null ? "resolved" : "failed";
-                // Keep diagnostic reads and disk I/O out of successful cleanup and final rechecks.
                 if (audit != null && (failure != null || stage == "prepare") &&
-                    PickupDiagnostics.Add($"{stage}:{offset}:{result}"))
+                    PickupDiagnostics.Add($"{stage}:{path}:{offset}:{result}"))
                 {
-                    var primary = DescribePickupLookup(table, entry, tag, observed, failure);
+                    var lookup = DescribePickupLookup(table, entry, tag, observed, failure);
                     audit($"pickup-lookup pid={ProcessId} room={room} stage={stage} offset=0x{offset:X} " +
-                          $"key={key} result={result} primary+0xC=[{primary}] " +
-                          $"alternate+0x8=[{ProbePickupLookup(offset, expected)}]");
+                          $"key={key} path=+0x{path:X} result={result} {lookup}");
                 }
             }
-        }
-
-        private string ProbePickupLookup(int offset, byte[] expected)
-        {
-            long table = 0, entry = 0;
-            int? tag = null;
-            byte[] observed = null;
-            string failure = null;
-            try
-            {
-                ResolvePickupLabelSlot(0x8, offset, expected, out table, out entry, out tag, out observed);
-            }
-            catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
-            {
-                failure = error.Message;
-            }
-            return DescribePickupLookup(table, entry, tag, observed, failure);
         }
 
         private static string DescribePickupLookup(long table, long entry, int? tag, byte[] observed, string failure)
